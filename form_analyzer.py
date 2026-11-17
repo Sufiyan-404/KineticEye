@@ -44,9 +44,9 @@ import math
 
 # --- Movement phase (uses the ELBOW angle only) ---
 # Elbow angle at or above this value  -> arms nearly straight -> TOP
-TOP_ELBOW_MIN_ANGLE = 160
+TOP_ELBOW_MIN_ANGLE = 155
 # Elbow angle at or below this value  -> arms strongly bent   -> BOTTOM
-BOTTOM_ELBOW_MAX_ANGLE = 90
+BOTTOM_ELBOW_MAX_ANGLE = 110
 # Anything between the two values is MIDDLE.
 
 # --- Back / hip alignment ---

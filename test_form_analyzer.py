@@ -83,13 +83,19 @@ def test_missing_angle_data():
 # ---- Extra tests for the remaining rules --------------------------------
 
 def test_phase_boundaries():
-    # 160 and above is TOP, 90 and below is BOTTOM, in between is MIDDLE.
-    assert analyze_push_up_form(elbow_angle=160)["movement_phase"] == PHASE_TOP
-    assert analyze_push_up_form(elbow_angle=159)["movement_phase"] == PHASE_MIDDLE
-    assert analyze_push_up_form(elbow_angle=120)["movement_phase"] == PHASE_MIDDLE
-    assert analyze_push_up_form(elbow_angle=91)["movement_phase"] == PHASE_MIDDLE
-    assert analyze_push_up_form(elbow_angle=90)["movement_phase"] == PHASE_BOTTOM
+    # Calibrated movement thresholds:
+    # 155 and above is TOP, 110 and below is BOTTOM.
+    # Between 110 and 155 is MIDDLE.
 
+    assert analyze_push_up_form(elbow_angle=160)["movement_phase"] == PHASE_TOP
+    assert analyze_push_up_form(elbow_angle=155)["movement_phase"] == PHASE_TOP
+
+    assert analyze_push_up_form(elbow_angle=154)["movement_phase"] == PHASE_MIDDLE
+    assert analyze_push_up_form(elbow_angle=120)["movement_phase"] == PHASE_MIDDLE
+    assert analyze_push_up_form(elbow_angle=111)["movement_phase"] == PHASE_MIDDLE
+
+    assert analyze_push_up_form(elbow_angle=110)["movement_phase"] == PHASE_BOTTOM
+    assert analyze_push_up_form(elbow_angle=90)["movement_phase"] == PHASE_BOTTOM
 
 def test_shoulder_position_out_of_range():
     too_wide = analyze_push_up_form(elbow_angle=175, hip_angle=178,
