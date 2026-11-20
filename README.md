@@ -117,6 +117,6 @@ Expand to squats, bicep curls and other exercises; implement machine-learning cl
 
 ## Acknowledgements & AI-Assisted Development
 
-KineticEye was developed with assistance from **Claude (Anthropic)** for drafting and refining code, debugging, improving test coverage and understanding technical concepts.
+KineticEye was developed with assistance from **Claude (Anthropic) and ChatGPT (for obvious reasons)** for drafting and refining code, debugging, improving test coverage and understanding technical concepts.
 
 The project team guided requirements, integration, implementation decisions and validation. AI-assisted development has supported the team's learning in computer vision, software engineering and artificial intelligence.
