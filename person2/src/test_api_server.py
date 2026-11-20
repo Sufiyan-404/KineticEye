@@ -402,12 +402,23 @@ def test_a_good_upload_returns_the_four_result_fields():
     assert ANALYSIS_STATUS_CALIBRATION_PENDING == "calibration_pending"
 
 
-def test_the_response_contains_exactly_the_agreed_fields():
+
+def test_the_response_contains_required_fields_and_optional_feedback():
     response = call_endpoint(FakeUpload(), FakePipeline())
+
     data = (response.model_dump() if hasattr(response, "model_dump")
             else response.dict())
-    assert sorted(data) == ["analysis_status", "frames_processed",
-                            "frames_with_person", "repetitions"]
+
+    required_fields = {
+        "analysis_status",
+        "frames_processed",
+        "frames_with_person",
+        "repetitions",
+    }
+
+    assert set(data) == required_fields | {"form_feedback"}
+    assert data["form_feedback"] is None
+
 
 
 def test_the_pipeline_gets_the_saved_video_a_csv_path_and_silent_progress():

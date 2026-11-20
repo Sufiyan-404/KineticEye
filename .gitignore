@@ -1,0 +1,39 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node.js and Vite
+node_modules/
+dist/
+.vite/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Editors
+.vscode/
+.idea/
+
+# Generated analysis outputs
+*_features.csv
+
+# Exercise videos
+*.mp4
+*.avi
+*.mov
+
+# Temporary and backup files
+*.zip
+*.bak
+tempCodeRunnerFile.*
+src_backup_before_integration/
+integration_review/
+KineticEye_Integrated_Frontend_Ready/
+
+# Local calibration data
+pushup_calibration_test.csv

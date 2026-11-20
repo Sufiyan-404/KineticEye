@@ -235,6 +235,7 @@ class AnalysisResponse(BaseModel):
         ..., description="How many of those frames contained a detected person.")
     repetitions: int = Field(
         ..., description="Completed push-ups counted (provisional, see analysis_status).")
+    form_feedback: Optional[dict] = None
     analysis_status: str = Field(
         ..., description="'calibration_pending': the repetition thresholds "
                          "have not been calibrated on real videos yet.")
@@ -332,6 +333,16 @@ def remove_work_directory(path: str) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _load_form_feedback(csv_path: str) -> Optional[dict]:
+    """Best-effort optional review feedback; never fail the base analysis."""
+    try:
+        from feedback_report import build_feedback_report
+        return build_feedback_report(csv_path)
+    except Exception:
+        logger.exception("Optional form feedback was unavailable.")
+        return None
+
+
 async def run_analysis(pipeline: VideoPipeline, video_path: str,
                        csv_path: str) -> AnalysisResponse:
     """
@@ -347,7 +358,8 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             frames_processed=int(summary.frames_processed),
             frames_with_person=int(summary.frames_with_person),
             repetitions=int(summary.repetitions),
-            analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING)
+            analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING,
+            form_feedback=_load_form_feedback(csv_path))
     except pipeline.error_class as error:
         # The message may contain file paths: it goes to the log only.
         logger.warning("Video analysis failed: %s", error)
@@ -373,7 +385,7 @@ def health() -> dict:
     return {"status": "healthy"}
 
 
-@router.post(ANALYZE_PATH, response_model=AnalysisResponse)
+@router.post(ANALYZE_PATH, response_model=AnalysisResponse, response_model_exclude_none=True)
 async def analyze_video(
         file: UploadFile = File(..., description="The push-up video (.mp4)."),
         settings: ApiSettings = Depends(get_settings),
@@ -467,6 +479,11 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
     )
 
     app.include_router(router)
+
+    # Additive live webcam endpoint. Existing recorded-video routes are unchanged.
+    from live_ws import router as live_router
+    app.state.live_allowed_origins = settings.allowed_origins
+    app.include_router(live_router)
     return app
 
 
