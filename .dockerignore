@@ -1,0 +1,17 @@
+.git
+.venv
+.pytest_cache
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*_backup.py
+frontend
+KineticEye_Integrated_Frontend_Ready
+src_backup_before_integration
+*.zip
+*.mp4
+*.avi

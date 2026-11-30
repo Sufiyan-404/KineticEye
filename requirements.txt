@@ -1,0 +1,12 @@
+fastapi==0.163.1
+uvicorn[standard]==0.54.0
+python-multipart==0.0.34
+pydantic==2.14.3
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+pandas==3.0.6
+protobuf==4.25.9
+jax==0.7.1
+jaxlib==0.7.1
+websockets==17.4

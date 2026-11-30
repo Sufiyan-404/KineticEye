@@ -1017,3 +1017,29 @@ input::placeholder { color: #566164; }
   .exercise-modal img { min-height:0; height:220px; }
   .exercise-modal > div { padding:24px; }
 }
+
+/* KineticEye exercise card images */
+
+.exercise-outline.squat {
+    background:
+        linear-gradient(to bottom, transparent 35%, rgba(4,9,10,.9) 100%),
+        url("/images/bodyweight-squat.webp") center/cover no-repeat;
+}
+
+.exercise-outline.lunge {
+    background:
+        linear-gradient(to bottom, transparent 35%, rgba(4,9,10,.9) 100%),
+        url("/images/reverse-lunge.webp") center/cover no-repeat;
+}
+
+.exercise-outline.squat::before,
+.exercise-outline.squat::after,
+.exercise-outline.lunge::before,
+.exercise-outline.lunge::after {
+    display: none;
+}
+
+.exercise-outline > div {
+    position: relative;
+    z-index: 2;
+}
