@@ -6,7 +6,7 @@ from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from pushup_tracking import PushupTracker
+from workout_telemetry import EXERCISES, WorkoutAnalysis
 
 logger = logging.getLogger('kineticeye.live')
 router = APIRouter()
@@ -14,9 +14,10 @@ MAX_BYTES = 2 * 1024 * 1024
 IDLE_SECONDS = 30
 
 class Session:
-    def __init__(self):
+    def __init__(self, exercise="pushup"):
         from pose_adapter import create_person1_detector
-        self.tracker = PushupTracker()
+        self.tracker = WorkoutAnalysis(exercise)
+        self.last_snapshot_at = None
         self.frame_index = 0
         self.frame_size = None
         self.detector = create_person1_detector(static_image_mode=False, model_complexity=1,
@@ -41,27 +42,33 @@ class Session:
         logger.debug("Live MediaPipe detector call %.1f ms", (perf_counter() - inference_started) * 1000)
         landmarks = pose_data_to_landmarks(pose_data)
         started = perf_counter()
-        angles, analysis, posture, readiness, _ = self.tracker.update(
+        angles, analysis, posture, readiness, segment = self.tracker.update(
             landmarks, received_at, self.frame_index, (w, h))
         self.frame_index += 1
-        logger.debug("Live push-up validation and angles %.3f ms", (perf_counter() - started) * 1000)
+        logger.debug("Live %s validation and angles %.3f ms", self.tracker.exercise, (perf_counter() - started) * 1000)
         phase = analysis["movement_phase"]
         points = {}
         for name, xy in pose_data.get('landmarks', {}).items():
             visibility = pose_data.get('visibility', {}).get(name)
             if xy is not None and visibility is not None and visibility >= 0.5:
                 points[name] = {'x': int(xy[0]), 'y': int(xy[1])}
-        return {'type': 'analysis', 'width': w, 'height': h, 'detected': bool(pose_data.get('pose_detected')),
+        reply = {'type': 'analysis', 'width': w, 'height': h, 'detected': bool(pose_data.get('pose_detected')),
+                'exercise': self.tracker.exercise,
                 'repetitions': self.tracker.counter.count, 'phase': str(phase),
                 'posture_status': posture, 'readiness': readiness,
                 'form_observations': analysis['feedback'] if posture == 'valid_with_observations' else [],
                 'angles': {k: round(float(v), 1) if v is not None else None for k,v in angles.items()},
                 'landmarks': points}
+        if segment is not None or self.last_snapshot_at is None or received_at - self.last_snapshot_at >= 1:
+            self.last_snapshot_at = received_at
+            reply["workout"] = self.tracker.snapshot(recent=5)
+        return reply
 
     def reset(self):
         self.tracker.reset()
         self.frame_index = 0
         self.frame_size = None
+        self.last_snapshot_at = None
 
     def close(self):
         self.detector.close()
@@ -74,6 +81,12 @@ async def live(websocket: WebSocket):
         await websocket.close(code=1008, reason='Origin not permitted')
         return
     state = websocket.app.state
+    exercise = websocket.query_params.get("exercise", "pushup")
+    if exercise not in EXERCISES:
+        await websocket.accept()
+        await websocket.send_json({"type": "error", "message": "Select pushup or squat."})
+        await websocket.close(code=1008)
+        return
     if state.active_live_sessions >= state.max_live_sessions:
         await websocket.accept()
         await websocket.close(code=1013, reason="Live tracking is busy. Try again shortly.")
@@ -83,7 +96,7 @@ async def live(websocket: WebSocket):
     try:
         await websocket.accept()
         initialization_started = perf_counter()
-        session = await run_in_threadpool(Session)
+        session = await run_in_threadpool(Session, exercise)
         logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
         await websocket.send_json({'type': 'ready', 'repetitions': 0})
         frame_id = None

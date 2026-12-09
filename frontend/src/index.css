@@ -1043,3 +1043,12 @@ input::placeholder { color: #566164; }
     position: relative;
     z-index: 2;
 }
+
+.review-exercise-choice { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; color: #d4eadf; }
+.review-exercise-choice select { background: #10251e; border: 1px solid #396a54; border-radius: .55rem; color: #e8fff4; padding: .55rem .8rem; }
+.review-workout { margin: 1.5rem 0; color: #c6dfd1; }
+.review-workout h2 { color: #f1fff7; margin-bottom: .75rem; }
+.review-workout details { margin-top: .85rem; }
+.review-workout summary { cursor: pointer; color: #8cefc8; }
+.review-workout li { margin: .5rem 0; }
+.exercise-modal-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }

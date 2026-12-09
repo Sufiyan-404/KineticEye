@@ -1,3 +1,30 @@
+export type Exercise = "pushup" | "squat";
+
+export interface WorkoutTelemetry {
+  schema_version: 1;
+  exercise: Exercise;
+  completed_repetitions: number;
+  session_duration_seconds: number | null;
+  estimated_time_under_tension_seconds: number;
+  form_score: number | null;
+  scoring_coverage: number | null;
+  tempo_cv: number | null;
+  primary_joint_range_cv: number | null;
+  form_score_change_points: number | null;
+  angle_range_degrees: Record<string, number>;
+  tracking: {coverage: number | null};
+  repetitions_omitted: number;
+  repetitions: {
+    number: number;
+    duration_seconds: number;
+    eccentric_seconds: number | null;
+    concentric_seconds: number | null;
+    angle_range_degrees: Record<string, number>;
+    form_observations: string[];
+  }[];
+  form_observations: string[];
+}
+
 export interface RepetitionFeedback {
   repetition_number: number;
   start_frame: number;
@@ -12,6 +39,7 @@ export interface FormFeedback {
   recommendations: string[];
   repetitions: RepetitionFeedback[];
   calibration_note?: string;
+  workout?: WorkoutTelemetry;
 }
 
 export interface AnalysisResult {
@@ -39,7 +67,8 @@ function serverError(payload: unknown, message: string) {
   return new Error(body?.error?.message || message);
 }
 
-export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (message: string) => void): Promise<AnalysisResult> {
+export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (message: string) => void,
+  exercise: Exercise = "pushup"): Promise<AnalysisResult> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException("Analysis cancelled", "AbortError"));
@@ -81,7 +110,7 @@ export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (messa
       }
     };
 
-    xhr.open("POST", `${API_BASE}/analyze-video`);
+    xhr.open("POST", `${API_BASE}/analyze-video${exercise === "squat" ? "?exercise=squat" : ""}`);
     xhr.responseType = "json";
     xhr.timeout = 360_000;
     if (analysisId) xhr.setRequestHeader("X-Analysis-ID", analysisId);

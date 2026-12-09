@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { API_BASE } from "../lib/analysisApi";
+import { API_BASE, type Exercise, type WorkoutTelemetry } from "../lib/analysisApi";
+import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
+import { WorkoutMetrics } from "./WorkoutMetrics";
 import { captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "../lib/liveFrame";
 
 type Point = { x: number; y: number };
@@ -9,19 +11,24 @@ type Analysis = {
   frame_id?: number;
   width: number; height: number; detected: boolean;
   repetitions: number; phase: string;
-  angles: { elbow_angle: number | null; shoulder_angle: number | null; hip_angle: number | null };
+  angles: Partial<Record<"elbow_angle" | "shoulder_angle" | "hip_angle" | "knee_angle" | "trunk_angle", number | null>>;
+  workout?: WorkoutTelemetry;
   landmarks: Record<string, Point>;
-  posture_status?: "valid" | "valid_with_observations" | "incorrect_posture" | "insufficient_tracking" | "ambiguous";
+  posture_status?: "valid" | "valid_with_observations" | "incorrect_posture" | "insufficient_tracking" | "ambiguous" | "unsupported_view";
   form_observations?: string[];
   readiness?: "positioning" | "ready" | "active" | "paused" | "tracking_lost";
 };
 
-function postureGuidance(report: Analysis) {
-  if (report.readiness === "tracking_lost") return "Tracking lost. Counting paused until you return to a stable push-up position.";
-  if (report.posture_status === "insufficient_tracking") return "Counting paused. Keep your shoulder, elbow, wrist, hip and ankle visible from the side.";
-  if (report.posture_status === "incorrect_posture") return "Counting paused. Position yourself for a side-view push-up.";
-  if (report.posture_status === "ambiguous") return "Counting paused. Adjust your side view so your supporting hand and body are clear.";
-  if (report.readiness === "positioning") return "Counting paused. Hold the top of a push-up briefly.";
+function postureGuidance(report: Analysis, exercise: Exercise) {
+  const details = exerciseDetails[exercise];
+  if (report.readiness === "tracking_lost") return "Tracking lost. Counting paused until you return to a stable starting position.";
+  if (report.posture_status === "insufficient_tracking") return `Counting paused. Keep your ${details.joints} visible from the side.`;
+  if (report.posture_status === "unsupported_view") return "Counting paused. Turn side-on to the camera.";
+  if (report.posture_status === "incorrect_posture") return `Counting paused. Position yourself for a side-view ${details.name.toLowerCase()}.`;
+  if (report.phase === "INVALID" && exercise === "squat") return "Counting paused. Stand upright and keep your feet in place.";
+  if (report.posture_status === "ambiguous") return "Counting paused. Adjust your side view so your full body is clear.";
+  if (report.phase === "SHALLOW") return "Incomplete squat. Return to standing and try a comfortable depth.";
+  if (report.readiness === "positioning") return `Counting paused. ${details.ready}`;
   if (report.readiness === "ready") return "Ready to begin.";
   if (report.readiness === "active") return "Repetition analysis active.";
   return null;
@@ -63,7 +70,11 @@ function overlay(canvas: HTMLCanvasElement | null, report: Analysis, width: numb
 }
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
-export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
+export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
+  onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
+}) {
+  const details = exerciseDetails[exercise];
+  const [workout, setWorkout] = useState<WorkoutTelemetry | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const capture = useRef<HTMLCanvasElement>(null);
@@ -112,6 +123,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     if (active.current) return;
     setError("");
     setAnalysis(null);
+    setWorkout(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError("Camera access requires localhost or HTTPS and a supported browser.");
       return;
@@ -145,7 +157,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       if (import.meta.env.DEV) {
         console.debug("[KineticEye live] start to camera playback (ms)", performance.now() - startedAt);
       }
-      const ws = new WebSocket(LIVE_URL);
+      const ws = new WebSocket(exercise === "squat" ? `${LIVE_URL}?exercise=squat` : LIVE_URL);
       socket.current = ws;
       pending.current = performance.now();
       setStatus("Connecting to pose engine…");
@@ -217,6 +229,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
           const report = reply as Analysis;
           setError("");
           setAnalysis(report);
+          if (report.workout) setWorkout(report.workout);
           const lifetime = overlayLifetime(capturedAt, receivedAt);
           const sourceMatches = video.current?.videoWidth === sent.width && video.current.videoHeight === sent.height;
           const drewPose = lifetime > 0 && sourceMatches && report.detected &&
@@ -259,6 +272,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
         } else if (reply.type === "reset") {
           resetPending.current = false;
           setAnalysis(null);
+          setWorkout(null);
           clearTimeout(overlayTimer.current);
           clearOverlay(canvas.current);
           sent = null;
@@ -355,14 +369,15 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     <p className="section-index">KINETICEYE / LIVE POSE ANALYSIS</p>
     <h1>Analyze your <em>live movement.</em></h1>
     <p className="review-subtitle">Your camera stays inside KineticEye while Python MediaPipe analyses your movement. Get real joint measurements and a live repetition count.</p>
+    <ExerciseSelector exercise={exercise} onChange={onExercise} disabled={running} />
     <div className="live-intro">
       <div className="live-reference">
-        <img src="/images/pushup-form-reference.webp" alt="Side-view reference showing a person holding a push-up plank with a straight body line" loading="lazy" />
-        <div className="live-reference-label"><span>EXERCISE 01 / PUSH-UP</span><strong>Start with a stable, straight-arm plank.</strong></div>
+        <img src={details.image} alt={`${details.name} reference`} loading="lazy" />
+        <div className="live-reference-label"><span>{details.name}</span><strong>{details.ready}</strong></div>
       </div>
       <aside className="live-guide" aria-label="Camera setup checklist">
         <small>BEFORE YOU START</small><h2>Set up your camera</h2>
-        <ol><li><span>01</span>Position the camera to your side, not directly in front.</li><li><span>02</span>Keep your shoulders, elbows, wrists, hips, knees and ankles visible.</li><li><span>03</span>Start at the top of a push-up and move at a controlled pace.</li></ol>
+        <ol><li><span>01</span>Position the camera to your side, not directly in front.</li><li><span>02</span>Keep your {details.joints} visible.</li><li><span>03</span>{details.ready} Move at a controlled pace.</li></ol>
       </aside>
     </div>
     <div className="live-section-head"><h2>Live tracking</h2><p>Browser camera · Python analysis</p></div>
@@ -371,7 +386,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       <button type="button" className="secondary" disabled={!running} onClick={reset}>Reset repetitions</button>
     </div>
     <p role="status" className="live-help">{status}</p>
-    {running && analysis && <p role="status" className="live-help">{postureGuidance(analysis)}</p>}
+    {running && analysis && <p role="status" className="live-help">{postureGuidance(analysis, exercise)}</p>}
     {running && Boolean(analysis?.form_observations?.length) &&
       <p className="live-help">{analysis?.form_observations?.[0]}</p>}
     {error && <div role="alert" className="review-error">{error}</div>}
@@ -380,8 +395,8 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
         onResize={() => { clearTimeout(overlayTimer.current); clearOverlay(canvas.current); }} />
       <canvas ref={canvas} aria-hidden="true" />
       {!running && <div className="live-empty"><b>Ready when you are.</b><span>Start your camera to see the live skeleton and measurements.</span></div>}
-      <span className="live-chip">{analysis?.angles.elbow_angle != null ? "● ELBOW TRACKED" :
-        analysis?.detected ? "○ SHOW SHOULDER, ELBOW AND WRIST" : "○ AWAITING POSE"}</span>
+      <span className="live-chip">{analysis?.angles[exercise === "squat" ? "knee_angle" : "elbow_angle"] != null ? "● JOINT TRACKED" :
+        analysis?.detected ? "○ SHOW REQUIRED JOINTS" : "○ AWAITING POSE"}</span>
       <span className="live-corner" aria-hidden="true">KINETICEYE / TRACKING</span>
     </div>
     <canvas ref={capture} style={{display:"none"}} aria-hidden="true" />
@@ -389,10 +404,11 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     <div className="live-metrics">
       <article><small>REPETITIONS</small><strong>{analysis?.repetitions ?? 0}</strong></article>
       <article><small>MOVEMENT PHASE</small><strong>{analysis?.phase ?? "—"}</strong></article>
-      <article><small>ELBOW ANGLE</small><strong>{angle(analysis?.angles.elbow_angle)}</strong></article>
-      <article><small>SHOULDER ANGLE</small><strong>{angle(analysis?.angles.shoulder_angle)}</strong></article>
+      <article><small>{exercise === "squat" ? "KNEE ANGLE" : "ELBOW ANGLE"}</small><strong>{angle(analysis?.angles[exercise === "squat" ? "knee_angle" : "elbow_angle"])}</strong></article>
+      <article><small>{exercise === "squat" ? "TRUNK INCLINATION" : "SHOULDER ANGLE"}</small><strong>{angle(analysis?.angles[exercise === "squat" ? "trunk_angle" : "shoulder_angle"])}</strong></article>
       <article><small>HIP ANGLE</small><strong>{angle(analysis?.angles.hip_angle)}</strong></article>
     </div>
-    <p className="live-help live-footnote">The exercise photo is a visual reference, not feedback from your camera. The TOP → BOTTOM → TOP counting thresholds are provisional. Incomplete tracking or shallow movements may not count; this prototype is not medically validated coaching.</p>
+    {workout && <WorkoutMetrics workout={workout} />}
+    <p className="live-help live-footnote">Counting uses provisional side-view thresholds. Shallow movements and frames with insufficient tracking can prevent a repetition from counting.</p>
   </section>;
 }

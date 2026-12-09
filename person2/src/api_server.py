@@ -65,7 +65,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from threading import Event
 from time import perf_counter
-from typing import Any, Callable, Mapping, NamedTuple, Optional, Tuple, Type
+from typing import Any, Callable, Literal, Mapping, NamedTuple, Optional, Tuple, Type
 
 from fastapi import APIRouter, Depends, FastAPI, File, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -252,7 +252,7 @@ class AnalysisResponse(BaseModel):
     frames_with_person: int = Field(
         ..., description="How many of those frames contained a detected person.")
     repetitions: int = Field(
-        ..., description="Completed push-ups counted (provisional, see analysis_status).")
+        ..., description="Completed repetitions counted (provisional, see analysis_status).")
     form_feedback: Optional[dict] = None
     coaching_token: Optional[str] = None
     hosted_coaching_enabled: Optional[bool] = None
@@ -367,7 +367,7 @@ def _load_form_feedback(csv_path: str) -> Optional[dict]:
 
 async def run_analysis(pipeline: VideoPipeline, video_path: str,
                        csv_path: str, settings=None, progress=None,
-                       cancelled=None) -> AnalysisResponse:
+                       cancelled=None, exercise="pushup") -> AnalysisResponse:
     """
     Run the existing, BLOCKING pipeline in a worker thread (so the server can
     keep answering other requests meanwhile) and turn its summary into the
@@ -376,6 +376,8 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
     runner = getattr(pipeline, "analyze_recorded", None)
     try:
         if runner is None:
+            if exercise != "pushup":
+                raise ApiError(503, "exercise_unavailable", "Squat analysis is unavailable.")
             summary = await run_in_threadpool(
                 pipeline.process_video, video_path, csv_path, progress_every=0)
             feedback = await run_in_threadpool(_load_form_feedback, csv_path)
@@ -383,7 +385,7 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             from video_analysis_demo import VideoOptions
             options = VideoOptions(settings.video_max_edge, settings.video_target_fps,
                                    settings.video_timeout_seconds, settings.video_max_frames,
-                                   cancelled=cancelled)
+                                   cancelled=cancelled, exercise=exercise)
             summary, feedback = await run_in_threadpool(runner, video_path, options, progress)
         return AnalysisResponse(
             frames_processed=int(summary.frames_processed),
@@ -391,6 +393,8 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             repetitions=int(summary.repetitions),
             analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING,
             form_feedback=feedback)
+    except ApiError:
+        raise
     except pipeline.error_class as error:
         if runner is not None:
             from video_analysis_demo import VideoCancelled, VideoSizeLimit, VideoTimeLimit
@@ -439,10 +443,11 @@ async def analysis_progress(request: Request, analysis_id: str):
 @router.post(ANALYZE_PATH, response_model=AnalysisResponse, response_model_exclude_none=True)
 async def analyze_video(
         request: Request,
-        file: UploadFile = File(..., description="The push-up video (.mp4)."),
+        file: UploadFile = File(..., description="The workout video (.mp4)."),
         settings: ApiSettings = Depends(get_settings),
         pipeline_loader: Callable[[], VideoPipeline] = Depends(
             get_pipeline_loader),
+        exercise: Literal["pushup", "squat"] = "pushup",
 ) -> AnalysisResponse:
     """
     Analyse an uploaded push-up video with the existing pipeline.
@@ -494,7 +499,7 @@ async def analyze_video(
                 loop.call_soon_threadsafe(publish, decoded, total)
 
         result = await run_analysis(
-            pipeline, video_path, csv_path, settings, progress, disconnected.is_set)
+            pipeline, video_path, csv_path, settings, progress, disconnected.is_set, exercise)
         if result.form_feedback and "coaching_signals" in result.form_feedback:
             result.coaching_token = state.coaching.remember(
                 result.frames_processed, result.frames_with_person, result.repetitions,

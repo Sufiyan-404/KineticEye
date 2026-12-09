@@ -72,7 +72,7 @@ from pose_adapter import (
     pose_data_to_landmarks,
 )
 from pushup_angle_demo import analyze_landmarks
-from pushup_tracking import PushupTracker
+from workout_telemetry import WorkoutAnalysis
 from repetition_counter import RepetitionCounter
 
 # Print a short progress line after every this-many frames.
@@ -294,7 +294,7 @@ def process_video(video_path, output_csv=None, progress_every=PROGRESS_EVERY):
         output_csv = default_output_path(video_path)
     check_paths(video_path, output_csv)
 
-    summary, rows = _collect_frames(video_path, progress_every=progress_every)
+    summary, rows, _ = _collect_frames(video_path, progress_every=progress_every)
     write_csv(rows, output_csv)
     return summary._replace(output_csv=output_csv)
 
@@ -306,6 +306,7 @@ class VideoOptions:
     timeout_seconds: int = 90
     max_frames: int = 3600
     cancelled: Callable[[], bool] | None = None
+    exercise: str = "pushup"
 
 
 class VideoCancelled(VideoAnalysisError):
@@ -326,13 +327,23 @@ def analyze_recorded(video_path, options, progress):
 
     started = monotonic()
     completed, form_rows = [], []
-    summary, rows = _collect_frames(
+    summary, rows, telemetry = _collect_frames(
         video_path, options=options, callback=progress, completed=completed, form_rows=form_rows)
-    try:
-        feedback = build_feedback_from_rows(rows, completed=completed, form_rows=form_rows)
-    except Exception:
-        logger.exception("Optional form feedback was unavailable")
-        feedback = None
+    feedback = {"summary": [], "recommendations": [], "repetitions": []}
+    if options.exercise == "pushup":
+        try:
+            feedback = build_feedback_from_rows(rows, completed=completed, form_rows=form_rows) or feedback
+        except Exception:
+            logger.exception("Optional form feedback was unavailable")
+    else:
+        summary_text = list(telemetry["form_observations"])
+        if not summary.repetitions:
+            summary_text.insert(0, "No complete squat met the side-view depth and return rules.")
+        if not telemetry["tracking"]["eligible_frames"]:
+            summary_text.append("Use a side view with the shoulder, hip, knee and ankle visible.")
+        feedback = {"summary": summary_text, "recommendations": [], "repetitions": [],
+                    "calibration_note": "Provisional squat assessment using side-view 2D landmarks."}
+    feedback["workout"] = telemetry
     logger.info("Recorded analysis including feedback: %.3fs", monotonic() - started)
     return summary, feedback
 
@@ -344,7 +355,7 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
     cancelled = options.cancelled if options else None
     if cancelled and cancelled():
         raise VideoCancelled()
-    tracker = PushupTracker() if completed is not None else None
+    tracker = WorkoutAnalysis(options.exercise) if completed is not None else None
     counter = tracker.counter if tracker else RepetitionCounter()
     capture = open_video(video_path)
     detector = None
@@ -352,6 +363,7 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
     frames_with_person = 0
     decoded = 0
     frame_size = None
+    origin_pts = last_time = None
     decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
         total_frames = get_total_frames(capture)
@@ -410,9 +422,19 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                         tracker.interrupt()
                     frame_size = size
                     landmarks = _detect_landmarks(frame, detector)
+                    raw_pts = capture.get(cv2.CAP_PROP_POS_MSEC)
+                    pts = raw_pts / 1000 if isinstance(raw_pts, (int, float)) else math.nan
+                    if origin_pts is None and math.isfinite(pts) and pts >= 0:
+                        origin_pts = pts - frame_number / source_fps
+                    timestamp = pts - origin_pts if origin_pts is not None else math.nan
+                    nominal = frame_number / source_fps
+                    if not math.isfinite(timestamp) or timestamp < 0 or (last_time is not None and timestamp <= last_time):
+                        timestamp = nominal if last_time is None else max(nominal, last_time + 1 / source_fps)
+                    last_time = timestamp
                     angles, form, posture, _, segment = tracker.update(
-                        landmarks, frame_number / source_fps, len(rows), (size[1], size[0]))
-                    row = _feature_row(angles, form, frame_number)
+                        landmarks, timestamp, len(rows), (size[1], size[0]))
+                    row = (_feature_row(angles, form, frame_number) if options.exercise == "pushup"
+                           else {"frame_number": frame_number})
                     person_found = bool(landmarks)
                     if posture in ("valid", "valid_with_observations"):
                         form_rows.append(row)
@@ -444,7 +466,8 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
             "resize=%.3fs inference_and_features=%.3fs total=%.3fs",
             decoded, len(rows), init_seconds, decode_seconds, resize_seconds,
             analysis_seconds, monotonic() - started)
-    return VideoSummary(len(rows), frames_with_person, None, counter.count), rows
+    return (VideoSummary(len(rows), frames_with_person, None, counter.count),
+            rows, tracker.snapshot() if tracker else None)
 
 
 def _resize_frame(frame, max_edge):

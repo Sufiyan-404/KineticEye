@@ -117,6 +117,7 @@ class PushupTracker:
 
     def reset(self):
         self.counter.reset()
+        self.last_rep = None
         self.side = "left"
         self.interrupt()
 
@@ -130,6 +131,7 @@ class PushupTracker:
         self.counter.abandon_cycle()
         self._candidate = None
         self._top = None
+        self._bottom_time = self._rise_time = None
         self.start_frame = None
 
     @staticmethod
@@ -141,6 +143,7 @@ class PushupTracker:
 
     def update(self, landmarks, timestamp, frame_index, image_size=None):
         """Return measured angles, form observations, posture, readiness and a completed segment."""
+        self.last_rep = None
         rules = self.rules
         chain = self._chain(landmarks, self.side)
         posture, support = measure_support(chain, rules, image_size)
@@ -184,6 +187,8 @@ class PushupTracker:
         rules = self.rules
         waiting = self.counter.state == STATE_WAITING_FOR_TOP
         returning = self.counter.state == STATE_COMING_UP
+        if returning and self._rise_time is None and elbow > BOTTOM_ELBOW_MAX_ANGLE + rules.hysteresis_degrees:
+            self._rise_time = timestamp
         expected = PHASE_TOP if waiting or returning else PHASE_BOTTOM
 
         if self._top is not None:
@@ -228,10 +233,14 @@ class PushupTracker:
             return ("positioning" if waiting else "active"), None
         self._candidate = None
         if expected == PHASE_BOTTOM:
+            self._bottom_time = candidate_time
             self.counter.update(PHASE_BOTTOM)
             return "active", None
         completed = self.counter.update(PHASE_TOP)
         segment = (self.start_frame, frame_index) if completed else None
+        if completed:
+            self.last_rep = (top_time, self._bottom_time, self._rise_time, candidate_time)
+            self._bottom_time = self._rise_time = None
         self.start_frame = frame_index
         self._top = (support, timestamp)
         return "ready", segment

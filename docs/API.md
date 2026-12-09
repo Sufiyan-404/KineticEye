@@ -50,6 +50,8 @@ Error body format is `{"error":{"code":"...","message":"..."}}`. Common response
 
 ## Live messages
 
+Select a bodyweight squat with `?exercise=squat` on `/ws/live` or `POST /analyze-video`. The default remains push-up. Live responses include exercise-specific phases and periodic `workout` telemetry. Recorded telemetry is nested under `form_feedback.workout`. [Schema and calibration](WORKOUT_TELEMETRY.md)
+
 - Server `ready` includes `repetitions: 0`. The client sends JPEGs under 2 MiB and at most 1280×720.
 - Server `analysis` includes `repetitions`, `phase`, three nullable angles, `width`, `height`, `detected` and visible pixel `landmarks`.
 - An optional client `{"type":"frame","id":1}` message immediately before a JPEG associates that positive safe-integer ID with the next frame. Its analysis or frame error echoes `frame_id`. Existing JPEG-only clients can continue to omit metadata.

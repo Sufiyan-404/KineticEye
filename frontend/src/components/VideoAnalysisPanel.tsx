@@ -1,6 +1,9 @@
 import { CoachingPanel } from "./CoachingPanel";
 import { useEffect, useRef, useState } from "react";
-import { analyzeVideo, type AnalysisResult } from "../lib/analysisApi";
+import { analyzeVideo, type AnalysisResult, type Exercise } from "../lib/analysisApi";
+
+import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
+import { WorkoutMetrics } from "./WorkoutMetrics";
 
 type FormFeedback = NonNullable<AnalysisResult["form_feedback"]>;
 type Rep = FormFeedback["repetitions"][number];
@@ -169,7 +172,10 @@ function ResultFeedback({ feedback }: { feedback: FormFeedback }) {
   );
 }
 
-export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
+export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
+  onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
+}) {
+  const details = exerciseDetails[exercise];
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState("");
@@ -189,7 +195,7 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
     const controller = new AbortController();
     abort.current = controller;
     try {
-      const completed = await analyzeVideo(file, controller.signal, setProgress);
+      const completed = await analyzeVideo(file, controller.signal, setProgress, exercise);
       if (!controller.signal.aborted) setResult(completed);
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Analysis failed");
@@ -226,12 +232,13 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
         .review-analysis .review-form-guide aside p {margin:0 0 8px}
         @media(max-width:700px){.review-analysis .review-form-guide{grid-template-columns:1fr}}
       `}</style>
+      <ExerciseSelector exercise={exercise} onChange={onExercise} disabled={loading} />
       <div className="review-form-guide">
-        <div className="review-form-image"><img src="/images/pushup-form-reference.webp" alt="Side-view photo of a person performing a push-up plank" loading="lazy" /><span>Push-up · side-view reference</span></div>
+        <div className="review-form-image"><img src={details.image} alt={`${details.name} reference`} loading="lazy" /><span>{details.name} · side-view reference</span></div>
         <aside><strong>For clearer video analysis</strong><p>Record from the side with the complete body in frame. Keep the camera steady and your joints visible throughout the movement.</p><p>This image illustrates positioning; the analysis uses your uploaded recording, not the reference photo.</p></aside>
       </div>
       <div className="review-upload">
-        <label htmlFor="review-video" className="review-picker"><strong>{file ? file.name : "Choose push-up recording"}</strong><small>MP4 · up to 100 MB · left side facing camera preferred</small></label>
+        <label htmlFor="review-video" className="review-picker"><strong>{file ? file.name : `Choose ${details.name.toLowerCase()} recording`}</strong><small>MP4 · up to 100 MB · side view preferred</small></label>
         <input id="review-video" type="file" accept=".mp4,video/mp4" disabled={loading} onChange={(e) => choose(e.target.files?.[0])} />
         <button type="button" className="review-primary" disabled={!file || loading} onClick={upload}>{loading ? "Analyzing video…" : "Run real analysis →"}</button>
         {loading && <button type="button" className="review-back" onClick={() => abort.current?.abort()}>Cancel upload</button>}
@@ -244,13 +251,19 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
           <div className="review-stats">
             <article><small>FRAMES ANALYZED</small><strong>{result.frames_processed}</strong></article>
             <article><small>PERSON DETECTED</small><strong>{result.frames_with_person}</strong></article>
-            <article><small>PUSH-UPS COUNTED</small><strong>{result.repetitions}</strong></article>
+            <article><small>{details.plural.toUpperCase()} COUNTED</small><strong>{result.repetitions}</strong></article>
           </div>
           <p className="review-status">Analysis status: {result.analysis_status.replace(/_/g, " ")}. Thresholds are provisional and require validation on additional recordings.</p>
-          {result.form_feedback ? <ResultFeedback feedback={result.form_feedback} /> : (
+          {result.form_feedback?.workout && <WorkoutMetrics workout={result.form_feedback.workout} />}
+          {result.form_feedback ? (exercise === "pushup" ? <ResultFeedback feedback={result.form_feedback} /> : (
+            <div className="review-notice"><strong>Squat assessment</strong>
+              {result.form_feedback.summary.map(item => <p key={item}>{item}</p>)}
+              {result.form_feedback.calibration_note && <p>{result.form_feedback.calibration_note}</p>}
+            </div>
+          )) : (
             <div className="review-notice"><strong>Form feedback not yet returned by this API.</strong><p>The backend provided real counts and frames. Add the optional review-feedback backend update to display measured posture observations; this interface does not invent feedback.</p></div>
           )}
-          {result.coaching_token && <CoachingPanel key={result.coaching_token} token={result.coaching_token}
+          {exercise === "pushup" && result.coaching_token && <CoachingPanel key={result.coaching_token} token={result.coaching_token}
             hosted={result.hosted_coaching_enabled === true} />}
           <button className="review-secondary" onClick={() => { setFile(null); setResult(null); }}>Analyze another video</button>
         </div>
