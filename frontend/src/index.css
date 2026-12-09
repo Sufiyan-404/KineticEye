@@ -119,11 +119,11 @@ input::placeholder { color: #566164; }
 
 /* App shell */
 .app-shell { min-height: 100vh; background: #0b1012; padding-left: 240px; }
-.app-shell aside { position: fixed; inset: 0 auto 0 0; width: 240px; padding: 30px 20px; background: #080c0d; border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 10; }
-.app-shell aside nav { margin-top: 62px; display: flex; flex-direction: column; gap: 7px; }
-.app-shell aside nav button, .settings-link { height: 48px; border: 0; background: transparent; display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--muted); font-size: 12px; border-radius: 5px; }
-.app-shell aside nav button.active, .app-shell aside nav button:hover, .settings-link.active, .settings-link:hover { color: var(--white); background: var(--panel-2); }
-.app-shell aside nav button.active:before, .settings-link.active:before { content: ""; position: absolute; left: 0; height: 24px; width: 2px; background: var(--accent); }
+.app-shell > aside { position: fixed; inset: 0 auto 0 0; width: 240px; padding: 30px 20px; background: #080c0d; border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 10; }
+.app-shell > aside nav { margin-top: 62px; display: flex; flex-direction: column; gap: 7px; }
+.app-shell > aside nav button, .settings-link { height: 48px; border: 0; background: transparent; display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--muted); font-size: 12px; border-radius: 5px; }
+.app-shell > aside nav button.active, .app-shell > aside nav button:hover, .settings-link.active, .settings-link:hover { color: var(--white); background: var(--panel-2); }
+.app-shell > aside nav button.active:before, .settings-link.active:before { content: ""; position: absolute; left: 0; height: 24px; width: 2px; background: var(--accent); }
 .settings-link { margin-top: auto; width: 100%; }
 .profile-chip { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 18px 4px 0; border-top: 1px solid var(--line); }
 .profile-chip > span, .avatar-row > span { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: #1a2928; color: var(--accent); font: 600 10px var(--font-display); }
@@ -788,9 +788,9 @@ input::placeholder { color: #566164; }
   .landing .eye-section { grid-template-columns: 1fr; }
   .static-scenes .method-visuals { grid-template-columns: 1fr; }
   .app-shell { padding-left: 78px; }
-  .app-shell aside { width: 78px; align-items: center; padding-inline: 10px; }
-  .app-shell aside .logo > span, .app-shell aside nav span, .settings-link span, .profile-chip div { display: none; }
-  .app-shell aside nav button, .settings-link { justify-content: center; width: 48px; }
+  .app-shell > aside { width: 78px; align-items: center; padding-inline: 10px; }
+  .app-shell > aside .logo > span, .app-shell > aside nav span, .settings-link span, .profile-chip div { display: none; }
+  .app-shell > aside nav button, .settings-link { justify-content: center; width: 48px; }
   .profile-chip { padding: 18px 0 0; }
   .prepare > main { grid-template-columns: 1fr 1fr; }
 }
@@ -875,7 +875,7 @@ input::placeholder { color: #566164; }
   .onboarding section { margin-top: 7vh; }
   .choice-grid, .split-fields { grid-template-columns: 1fr; }
   .app-shell { padding: 65px 0 75px; }
-  .app-shell aside { display: none; }
+  .app-shell > aside { display: none; }
   .mobile-app-head { display: flex; position: fixed; z-index: 20; left: 0; right: 0; top: 0; height: 65px; align-items: center; justify-content: space-between; background: rgba(8,12,13,.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); padding: 0 20px; }
   .mobile-app-head > button { background: none; border: 0; }
   .bottom-nav { display: flex; position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; height: 70px; background: rgba(8,12,13,.96); backdrop-filter: blur(12px); border-top: 1px solid var(--line); justify-content: space-around; }

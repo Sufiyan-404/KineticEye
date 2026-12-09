@@ -1,3 +1,4 @@
+import { CoachingPanel } from "./CoachingPanel";
 import { useEffect, useRef, useState } from "react";
 import { analyzeVideo, type AnalysisResult } from "../lib/analysisApi";
 
@@ -173,20 +174,30 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState("");
   const abort = useRef<AbortController | null>(null);
-  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => () => {
+    const controller = abort.current;
+    abort.current = null;
+    controller?.abort();
+  }, []);
 
   const upload = async () => {
-    if (!file) return;
+    if (!file || abort.current) return;
     setError(""); setResult(null); setLoading(true);
+    setProgress("Preparing upload…");
     const controller = new AbortController();
     abort.current = controller;
     try {
-      setResult(await analyzeVideo(file, controller.signal));
+      const completed = await analyzeVideo(file, controller.signal, setProgress);
+      if (!controller.signal.aborted) setResult(completed);
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Analysis failed");
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (abort.current === controller) {
+        abort.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -221,11 +232,12 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
       </div>
       <div className="review-upload">
         <label htmlFor="review-video" className="review-picker"><strong>{file ? file.name : "Choose push-up recording"}</strong><small>MP4 · up to 100 MB · left side facing camera preferred</small></label>
-        <input id="review-video" type="file" accept=".mp4,video/mp4" onChange={(e) => choose(e.target.files?.[0])} />
+        <input id="review-video" type="file" accept=".mp4,video/mp4" disabled={loading} onChange={(e) => choose(e.target.files?.[0])} />
         <button type="button" className="review-primary" disabled={!file || loading} onClick={upload}>{loading ? "Analyzing video…" : "Run real analysis →"}</button>
+        {loading && <button type="button" className="review-back" onClick={() => abort.current?.abort()}>Cancel upload</button>}
       </div>
-      {loading && <div role="status" className="review-notice">Processing frames with MediaPipe. This may take a moment.</div>}
-      {error && <div role="alert" className="review-error">{error} <span>Ensure FastAPI is running and the API URL is reachable.</span></div>}
+      {loading && <div role="status" className="review-notice">{progress}</div>}
+      {error && <div role="alert" className="review-error">{error}</div>}
       {result && (
         <div className="review-results" aria-live="polite">
           <h2>Workout analysis</h2>
@@ -238,6 +250,8 @@ export function VideoAnalysisPanel({ onBack }: { onBack: () => void }) {
           {result.form_feedback ? <ResultFeedback feedback={result.form_feedback} /> : (
             <div className="review-notice"><strong>Form feedback not yet returned by this API.</strong><p>The backend provided real counts and frames. Add the optional review-feedback backend update to display measured posture observations; this interface does not invent feedback.</p></div>
           )}
+          {result.coaching_token && <CoachingPanel key={result.coaching_token} token={result.coaching_token}
+            hosted={result.hosted_coaching_enabled === true} />}
           <button className="review-secondary" onClick={() => { setFile(null); setResult(null); }}>Analyze another video</button>
         </div>
       )}

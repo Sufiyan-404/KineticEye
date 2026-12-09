@@ -1,12 +1,16 @@
-"""WebSocket live JPEG pose analysis; prototype for trusted localhost only."""
+"""WebSocket live JPEG pose analysis; with an independent detector and counter per connection."""
+import asyncio
 import json
 import logging
+from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
 logger = logging.getLogger('kineticeye.live')
 router = APIRouter()
 MAX_BYTES = 2 * 1024 * 1024
+TRACKING_GAP_SECONDS = 1.5
+IDLE_SECONDS = 30
 
 class Session:
     def __init__(self):
@@ -15,28 +19,40 @@ class Session:
         self.detector = create_person1_detector(static_image_mode=False, model_complexity=1,
             smooth_landmarks=True, min_detection_confidence=0.5, min_tracking_confidence=0.5)
         self.counter = RepetitionCounter()
-        self.frame_number = 0
+        self.side = "left"
+        self.last_valid_frame = None
 
     def process(self, data):
         import cv2
         import numpy as np
         from pose_adapter import pose_data_to_landmarks
         from pushup_angle_demo import analyze_landmarks
-        from feature_extractor import extract_features
         frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError('Could not decode camera frame')
         h, w = frame.shape[:2]
         if w > 1280 or h > 720:
             raise ValueError('Frame resolution too large')
+        inference_started = perf_counter()
         _, pose_data = self.detector.detect_pose(frame, draw=False)
+        logger.debug("Live MediaPipe detector call %.1f ms", (perf_counter() - inference_started) * 1000)
         landmarks = pose_data_to_landmarks(pose_data)
-        angles, analysis, _ = analyze_landmarks(landmarks)  # input coordinates are already pixels
-        row = extract_features(elbow_angle=angles['elbow_angle'], shoulder_angle=angles['shoulder_angle'],
-            hip_angle=angles['hip_angle'], analysis=analysis, frame_number=self.frame_number)
-        phase = row.get('rule_movement_phase') or 'UNKNOWN'
+        now = monotonic()
+        if self.last_valid_frame is not None and now - self.last_valid_frame > TRACKING_GAP_SECONDS:
+            self.counter.abandon_cycle()
+            self.last_valid_frame = None
+        angles, analysis, _ = analyze_landmarks(self.angle_input(landmarks, self.side))
+        if angles["elbow_angle"] is None:
+            other = "right" if self.side == "left" else "left"
+            alternate, alternate_analysis, _ = analyze_landmarks(self.angle_input(landmarks, other))
+            if alternate["elbow_angle"] is not None:
+                self.counter.abandon_cycle()
+                self.side = other
+                angles, analysis = alternate, alternate_analysis
+        if angles["elbow_angle"] is not None:
+            self.last_valid_frame = now
+        phase = analysis["movement_phase"]
         self.counter.update(phase)
-        self.frame_number += 1
         points = {}
         for name, xy in pose_data.get('landmarks', {}).items():
             visibility = pose_data.get('visibility', {}).get(name)
@@ -46,6 +62,19 @@ class Session:
                 'repetitions': self.counter.count, 'phase': str(phase),
                 'angles': {k: round(float(v), 1) if v is not None else None for k,v in angles.items()},
                 'landmarks': points}
+
+    @staticmethod
+    def angle_input(landmarks, side):
+        # Reuse the existing side-specific angle math with the selected chain.
+        if side == "left":
+            return landmarks
+        return {"left_" + name[6:]: point for name, point in landmarks.items()
+                if name.startswith("right_")}
+
+    def reset(self):
+        self.counter.reset()
+        self.side = "left"
+        self.last_valid_frame = None
 
     def close(self):
         self.detector.close()
@@ -57,13 +86,21 @@ async def live(websocket: WebSocket):
     if origin not in allowed:
         await websocket.close(code=1008, reason='Origin not permitted')
         return
-    await websocket.accept()
+    state = websocket.app.state
+    if state.active_live_sessions >= state.max_live_sessions:
+        await websocket.accept()
+        await websocket.close(code=1013, reason="Live tracking is busy. Try again shortly.")
+        return
+    state.active_live_sessions += 1
     session = None
     try:
+        await websocket.accept()
+        initialization_started = perf_counter()
         session = await run_in_threadpool(Session)
+        logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
         await websocket.send_json({'type': 'ready', 'repetitions': 0})
         while True:
-            message = await websocket.receive()
+            message = await asyncio.wait_for(websocket.receive(), timeout=IDLE_SECONDS)
             if message['type'] == 'websocket.disconnect':
                 break
             data = message.get('bytes')
@@ -85,9 +122,9 @@ async def live(websocket: WebSocket):
                 except (ValueError, TypeError):
                     continue
                 if isinstance(command, dict) and command.get('type') == 'reset':
-                    session.counter.reset()
+                    session.reset()
                     await websocket.send_json({'type':'reset','repetitions':0})
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, TimeoutError):
         pass
     except Exception:
         logger.exception('Live websocket session failed')
@@ -96,8 +133,13 @@ async def live(websocket: WebSocket):
         except Exception:
             pass
     finally:
-        if session is not None:
-            await run_in_threadpool(session.close)
+        try:
+            if session is not None:
+                await run_in_threadpool(session.close)
+        except Exception:
+            logger.exception("Live detector cleanup failed")
+        finally:
+            state.active_live_sessions -= 1
         try:
             await websocket.close()
         except Exception:

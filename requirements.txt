@@ -10,3 +10,4 @@ protobuf==4.25.9
 jax==0.7.1
 jaxlib==0.7.1
 websockets==17.4
+httpx==0.28.1

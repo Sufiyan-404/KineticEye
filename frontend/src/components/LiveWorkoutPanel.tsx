@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { API_BASE } from "../lib/analysisApi";
+
 type Point = { x: number; y: number };
 type Analysis = {
   type: "analysis";
@@ -15,8 +17,9 @@ const BONES: [string, string][] = [
   ["right_shoulder","right_hip"],["right_hip","right_knee"],["right_knee","right_ankle"],
   ["left_shoulder","right_shoulder"],["left_hip","right_hip"],
 ];
-const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || "http://127.0.0.1:8001";
-const URL = `${BASE.replace(/^http/, "ws").replace(/\/$/, "")}/ws/live`;
+const LIVE_URL = `${API_BASE.replace(/^http/, "ws")}/ws/live`;
+const FRAME_INTERVAL_MS = 67;
+const REPLY_TIMEOUT_MS = 15_000;
 function overlay(canvas: HTMLCanvasElement | null, report: Analysis) {
   if (!canvas) return;
   canvas.width = report.width; canvas.height = report.height;
@@ -43,69 +46,182 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
   const stream = useRef<MediaStream|null>(null);
   const socket = useRef<WebSocket|null>(null);
   const interval = useRef<number|null>(null);
-  const inFlight = useRef(false);
-  const active = useRef(false);
-  const [running,setRunning] = useState(false);
-  const [status,setStatus] = useState("Not connected");
-  const [error,setError] = useState("");
-  const [analysis,setAnalysis] = useState<Analysis|null>(null);
+  const pending = useRef<number | null>(null);
+  const active = useRef<symbol | null>(null);
+  const ready = useRef(false);
+  const resetPending = useRef(false);
+  const [running, setRunning] = useState(false);
+  const [status, setStatus] = useState("Not connected");
+  const [error, setError] = useState("");
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
 
   const stop = useCallback(() => {
-    active.current = false; inFlight.current = false; setRunning(false);
+    active.current = null;
+    ready.current = false;
+    pending.current = null;
+    resetPending.current = false;
+    setRunning(false);
     if (interval.current != null) clearInterval(interval.current);
     interval.current = null;
-    const ws = socket.current; socket.current = null;
-    if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); }
-    stream.current?.getTracks().forEach(t => t.stop()); stream.current = null;
+    const ws = socket.current;
+    socket.current = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.close();
+    }
+    stream.current?.getTracks().forEach(track => track.stop());
+    stream.current = null;
     if (video.current) video.current.srcObject = null;
-    canvas.current?.getContext("2d")?.clearRect(0,0,canvas.current.width,canvas.current.height);
+    canvas.current?.getContext("2d")?.clearRect(0, 0, canvas.current.width, canvas.current.height);
     setStatus("Disconnected");
   }, []);
+
   useEffect(() => () => stop(), [stop]);
 
   const start = async () => {
     if (active.current) return;
-    setError(""); setAnalysis(null);
+    setError("");
+    setAnalysis(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Camera access requires localhost or HTTPS and a supported browser."); return;
+      setError("Camera access requires localhost or HTTPS and a supported browser.");
+      return;
     }
+    const attempt = Symbol();
+    const startedAt = performance.now();
+    let sentAt: number | null = null;
+    let firstAnalysisAt: number | null = null;
+    let firstPoseSeen = false;
+    let analyzedFrames = 0;
+    let lastMeasurementAt = startedAt;
+    active.current = attempt;
+    setRunning(true);
+    setStatus("Opening camera…");
     try {
-      const feed = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:false});
+      const feed = await navigator.mediaDevices.getUserMedia({
+        video: {width: {ideal: 640}, height: {ideal: 480}}, audio: false,
+      });
+      if (active.current !== attempt || !video.current) {
+        feed.getTracks().forEach(track => track.stop());
+        return;
+      }
       stream.current = feed;
-      if (!video.current) { feed.getTracks().forEach(t=>t.stop()); return; }
       video.current.srcObject = feed;
       await video.current.play();
-      const ws = new WebSocket(URL); socket.current = ws;
-      active.current = true; setRunning(true); setStatus("Connecting to pose engine...");
+      if (active.current !== attempt) return;
+      const ws = new WebSocket(LIVE_URL);
+      socket.current = ws;
+      pending.current = performance.now();
+      setStatus("Connecting to pose engine…");
       ws.onmessage = event => {
-        if (!active.current) return;
-        let reply: Analysis | {type:string;message?:string};
+        if (active.current !== attempt) return;
+        let reply: Analysis | {type: string; message?: string};
         try { reply = JSON.parse(event.data); } catch { return; }
-        if (reply.type === "ready") { setStatus("Connected · live tracking"); inFlight.current = false; }
-        else if (reply.type === "analysis") { const report = reply as Analysis; setAnalysis(report); overlay(canvas.current,report); inFlight.current = false; }
-        else if (reply.type === "reset") { setAnalysis(null); inFlight.current = false; }
-        else if (reply.type === "error") { setError(reply.message || "Live analysis error"); inFlight.current = false; }
+        if (reply.type === "ready") {
+          ready.current = true;
+          pending.current = null;
+          setStatus("Connected · live tracking");
+          if (import.meta.env.DEV) {
+            console.debug("[KineticEye live] start to backend ready (ms)", performance.now() - startedAt);
+          }
+        } else if (reply.type === "analysis") {
+          const capturedAt = pending.current;
+          if (resetPending.current || capturedAt == null || sentAt == null) return;
+          const receivedAt = performance.now();
+          const report = reply as Analysis;
+          setError("");
+          setAnalysis(report);
+          overlay(canvas.current, report);
+          if (import.meta.env.DEV) {
+            const overlayDrawnAt = performance.now();
+            if (firstAnalysisAt == null) {
+              firstAnalysisAt = receivedAt;
+              console.debug("[KineticEye live] start to first analysis (ms)", receivedAt - startedAt);
+            }
+            if (!firstPoseSeen && report.detected && Object.keys(report.landmarks).length > 0) {
+              firstPoseSeen = true;
+              console.debug("[KineticEye live] start to first visible pose (ms)", receivedAt - startedAt);
+            }
+            analyzedFrames++;
+            if (analyzedFrames === 1 || receivedAt - lastMeasurementAt >= 5000) {
+              console.debug("[KineticEye live] frame timing", {
+                roundTripMs: receivedAt - sentAt,
+                captureToOverlayDrawMs: overlayDrawnAt - capturedAt,
+                analyzedFps: receivedAt > firstAnalysisAt
+                  ? (analyzedFrames - 1) * 1000 / (receivedAt - firstAnalysisAt)
+                  : undefined,
+              });
+              lastMeasurementAt = receivedAt;
+            }
+          }
+          sentAt = null;
+          pending.current = null;
+        } else if (reply.type === "reset") {
+          resetPending.current = false;
+          setAnalysis(null);
+          const display = canvas.current;
+          display?.getContext("2d")?.clearRect(0, 0, display.width, display.height);
+          sentAt = null;
+          pending.current = null;
+        } else if (reply.type === "error") {
+          setError(reply.message || "Live analysis error");
+          if (!ready.current) stop();
+          else if (!resetPending.current) {
+            sentAt = null;
+            pending.current = null;
+          }
+        }
       };
-      ws.onerror = () => { if (active.current) setError("Could not contact the live backend at port 8001."); };
-      ws.onclose = () => { if (active.current) { setError("Backend connection closed; restart the live session."); stop(); } };
+      ws.onerror = () => {
+        if (active.current === attempt) setError("Could not contact the configured pose server.");
+      };
+      ws.onclose = event => {
+        if (active.current !== attempt) return;
+        stop();
+        setError(event.reason || "Connection closed. Start a new live session to continue.");
+      };
       interval.current = window.setInterval(() => {
-        const v=video.current, c=capture.current;
-        if (!active.current || !v || !c || !v.videoWidth || inFlight.current || ws.readyState!==WebSocket.OPEN) return;
-        const ctx=c.getContext("2d"); if (!ctx) return;
-        const scale=Math.min(1,640/v.videoWidth,480/v.videoHeight);
-        c.width=Math.round(v.videoWidth*scale); c.height=Math.round(v.videoHeight*scale);
-        ctx.drawImage(v,0,0,c.width,c.height);
-        inFlight.current=true;
-        c.toBlob(blob => {
-          if (!blob || !active.current || ws.readyState!==WebSocket.OPEN) { inFlight.current=false; return; }
+        if (pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
+          stop();
+          setError("The pose server took too long to respond. Start a new live session.");
+          return;
+        }
+        const source = video.current;
+        const frame = capture.current;
+        if (!ready.current || !source?.videoWidth || !frame || pending.current != null ||
+            ws.readyState !== WebSocket.OPEN) return;
+        const context = frame.getContext("2d");
+        if (!context) return;
+        const frameStarted = performance.now();
+        const scale = Math.min(1, 640 / source.videoWidth, 480 / source.videoHeight);
+        frame.width = Math.round(source.videoWidth * scale);
+        frame.height = Math.round(source.videoHeight * scale);
+        context.drawImage(source, 0, 0, frame.width, frame.height);
+        pending.current = frameStarted;
+        frame.toBlob(blob => {
+          if (active.current !== attempt || pending.current !== frameStarted || resetPending.current) return;
+          if (!blob || ws.readyState !== WebSocket.OPEN) {
+            pending.current = null;
+            return;
+          }
+          sentAt = performance.now();
           ws.send(blob);
-        },"image/jpeg",.68);
-      },100);
+        }, "image/jpeg", .68);
+      }, FRAME_INTERVAL_MS);
     } catch (cause) {
-      stop(); setError(`Cannot start camera: ${cause instanceof Error ? cause.message : String(cause)}`);
+      if (active.current !== attempt) return;
+      stop();
+      setError(`Cannot start camera: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
   };
-  const reset = () => { if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({type:"reset"})); };
+
+  const reset = () => {
+    if (!ready.current || resetPending.current || socket.current?.readyState !== WebSocket.OPEN) return;
+    resetPending.current = true;
+    pending.current = performance.now();
+    socket.current.send(JSON.stringify({type: "reset"}));
+  };
 
   return <section className="review-analysis live-review">
     <style>{`
@@ -173,7 +289,8 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       <video ref={video} autoPlay playsInline muted aria-label="Webcam preview" />
       <canvas ref={canvas} aria-hidden="true" />
       {!running && <div className="live-empty"><b>Ready when you are.</b><span>Start your camera to see the live skeleton and measurements.</span></div>}
-      <span className="live-chip">{analysis?.detected ? "● POSE DETECTED" : "○ AWAITING POSE"}</span>
+      <span className="live-chip">{analysis?.angles.elbow_angle != null ? "● ELBOW TRACKED" :
+        analysis?.detected ? "○ SHOW SHOULDER, ELBOW AND WRIST" : "○ AWAITING POSE"}</span>
       <span className="live-corner" aria-hidden="true">KINETICEYE / TRACKING</span>
     </div>
     <canvas ref={capture} style={{display:"none"}} aria-hidden="true" />

@@ -55,12 +55,14 @@ Needs the packages in backend_requirements.txt, plus the packages the existing
 pipeline already needs (OpenCV, MediaPipe, NumPy).
 """
 
+import asyncio
 import logging
 import os
 import re
 import shutil
 import tempfile
 from dataclasses import dataclass
+from time import perf_counter
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Tuple, Type
 
 from fastapi import APIRouter, Depends, FastAPI, File, Request, UploadFile
@@ -125,10 +127,20 @@ class ApiSettings:
     max_upload_bytes: int
     allowed_origins: Tuple[str, ...]
     allowed_extensions: Tuple[str, ...] = SUPPORTED_EXTENSIONS
+    video_max_edge: int = 0
+    video_target_fps: int = 0
+    video_timeout_seconds: int = 90
+    video_max_frames: int = 3600
 
     def __post_init__(self):
         if self.max_upload_bytes <= 0:
             raise ValueError("max_upload_bytes must be greater than 0.")
+        if self.video_max_edge and not 480 <= self.video_max_edge <= 3840:
+            raise ValueError("KINETICEYE_VIDEO_MAX_EDGE must be 0 or 480–3840.")
+        if self.video_target_fps and not 15 <= self.video_target_fps <= 60:
+            raise ValueError("KINETICEYE_VIDEO_TARGET_FPS must be 0 or 15–60.")
+        if not 1 <= self.video_timeout_seconds <= 300 or not 1 <= self.video_max_frames <= 18000:
+            raise ValueError("Invalid video time or frame limit.")
         for origin in self.allowed_origins:
             if not re.fullmatch(r"https?://[^/\s*]+", origin):
                 raise ValueError(
@@ -164,7 +176,11 @@ class ApiSettings:
             origins = DEFAULT_ALLOWED_ORIGINS
 
         return cls(max_upload_bytes=int(max_mb * 1024 * 1024),
-                   allowed_origins=origins)
+                   allowed_origins=origins,
+                   video_max_edge=int(environ.get("KINETICEYE_VIDEO_MAX_EDGE", "0")),
+                   video_target_fps=int(environ.get("KINETICEYE_VIDEO_TARGET_FPS", "0")),
+                   video_timeout_seconds=int(environ.get("KINETICEYE_VIDEO_TIMEOUT_SECONDS", "90")),
+                   video_max_frames=int(environ.get("KINETICEYE_VIDEO_MAX_FRAMES", "3600")))
 
 
 def get_settings() -> ApiSettings:
@@ -236,6 +252,8 @@ class AnalysisResponse(BaseModel):
     repetitions: int = Field(
         ..., description="Completed push-ups counted (provisional, see analysis_status).")
     form_feedback: Optional[dict] = None
+    coaching_token: Optional[str] = None
+    hosted_coaching_enabled: Optional[bool] = None
     analysis_status: str = Field(
         ..., description="'calibration_pending': the repetition thresholds "
                          "have not been calibrated on real videos yet.")
@@ -250,6 +268,7 @@ class VideoPipeline(NamedTuple):
 
     process_video: Callable[..., Any]          # process_video(video, csv, ...)
     error_class: Type[Exception]               # VideoAnalysisError
+    analyze_recorded: Optional[Callable[..., Any]] = None
 
 
 def load_pipeline() -> VideoPipeline:
@@ -268,7 +287,8 @@ def load_pipeline() -> VideoPipeline:
             "The analysis engine is not available on this server.") from None
     return VideoPipeline(
         process_video=video_analysis_demo.process_video,
-        error_class=video_analysis_demo.VideoAnalysisError)
+        error_class=video_analysis_demo.VideoAnalysisError,
+        analyze_recorded=video_analysis_demo.analyze_recorded)
 
 
 def get_pipeline_loader() -> Callable[[], VideoPipeline]:
@@ -344,25 +364,40 @@ def _load_form_feedback(csv_path: str) -> Optional[dict]:
 
 
 async def run_analysis(pipeline: VideoPipeline, video_path: str,
-                       csv_path: str) -> AnalysisResponse:
+                       csv_path: str, settings=None, progress=None) -> AnalysisResponse:
     """
     Run the existing, BLOCKING pipeline in a worker thread (so the server can
     keep answering other requests meanwhile) and turn its summary into the
     response. Every failure becomes an ApiError with a safe message.
     """
+    runner = getattr(pipeline, "analyze_recorded", None)
     try:
-        # progress_every=0 switches off the pipeline's console progress lines.
-        summary = await run_in_threadpool(
-            pipeline.process_video, video_path, csv_path, progress_every=0)
+        if runner is None:
+            summary = await run_in_threadpool(
+                pipeline.process_video, video_path, csv_path, progress_every=0)
+            feedback = await run_in_threadpool(_load_form_feedback, csv_path)
+        else:
+            from video_analysis_demo import VideoOptions
+            options = VideoOptions(settings.video_max_edge, settings.video_target_fps,
+                                   settings.video_timeout_seconds, settings.video_max_frames)
+            summary, feedback = await run_in_threadpool(runner, video_path, options, progress)
         return AnalysisResponse(
             frames_processed=int(summary.frames_processed),
             frames_with_person=int(summary.frames_with_person),
             repetitions=int(summary.repetitions),
             analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING,
-            form_feedback=_load_form_feedback(csv_path))
+            form_feedback=feedback)
     except pipeline.error_class as error:
         # The message may contain file paths: it goes to the log only.
         logger.warning("Video analysis failed: %s", error)
+        if runner is not None:
+            from video_analysis_demo import VideoSizeLimit, VideoTimeLimit
+            if isinstance(error, VideoTimeLimit):
+                raise ApiError(504, "analysis_timeout",
+                               "Analysis took too long. Try a shorter recording.") from error
+            if isinstance(error, VideoSizeLimit):
+                raise ApiError(422, "video_limit_exceeded",
+                               "The recording has too many frames or is above the resolution limit.") from error
         raise classify_video_error(str(error)) from error
     except Exception as error:
         logger.exception("Unexpected error during video analysis.")
@@ -385,8 +420,17 @@ def health() -> dict:
     return {"status": "healthy"}
 
 
+@router.get("/analysis-progress/{analysis_id}")
+async def analysis_progress(request: Request, analysis_id: str):
+    progress = request.app.state.analysis_progress.get(analysis_id)
+    if progress is None:
+        raise ApiError(404, "analysis_not_active", "The analysis is no longer active.")
+    return JSONResponse(progress, headers={"Cache-Control": "no-store"})
+
+
 @router.post(ANALYZE_PATH, response_model=AnalysisResponse, response_model_exclude_none=True)
 async def analyze_video(
+        request: Request,
         file: UploadFile = File(..., description="The push-up video (.mp4)."),
         settings: ApiSettings = Depends(get_settings),
         pipeline_loader: Callable[[], VideoPipeline] = Depends(
@@ -395,27 +439,61 @@ async def analyze_video(
     """
     Analyse an uploaded push-up video with the existing pipeline.
 
-    The video and the CSV that the pipeline writes live in a temporary folder
-    that is deleted afterwards, whether the analysis worked or not.
+    The uploaded video lives in a temporary folder for the duration of the request.
     """
-    work_directory = None             # created only after the file type is OK
+    state = request.app.state
+    work_directory = None
+    owns_slot = False
+    analysis_id = request.headers.get("x-analysis-id", "")
+    valid_id = re.fullmatch(r"[a-f0-9-]{36}", analysis_id) is not None
+    loop = asyncio.get_running_loop()
+    started = perf_counter()
+
+    def publish(decoded, total):
+        if valid_id and analysis_id in state.analysis_progress:
+            state.analysis_progress[analysis_id] = {
+                "stage": "analyzing", "frames_decoded": decoded, "estimated_frames": total}
+
     try:
         extension = validate_upload_filename(file.filename, settings)
-
+        if valid_id and analysis_id in state.analysis_progress:
+            raise ApiError(409, "analysis_in_progress", "This analysis is already running.")
+        if state.video_busy:
+            raise ApiError(503, "analysis_busy", "Video analysis is busy. Try again shortly.")
+        state.video_busy = owns_slot = True
+        if valid_id:
+            state.analysis_progress[analysis_id] = {"stage": "preparing"}
         work_directory = make_work_directory()
         video_path = os.path.join(work_directory, "upload" + extension)
         csv_path = os.path.join(work_directory, "features.csv")
-
-        await save_upload(file, video_path, settings.max_upload_bytes)
-        # Only now (the upload is valid) is the slow analysis engine loaded.
+        copied = await save_upload(file, video_path, settings.max_upload_bytes)
+        copy_done = perf_counter()
         pipeline = await run_in_threadpool(pipeline_loader)
-        return await run_analysis(pipeline, video_path, csv_path)
+        pipeline_ready = perf_counter()
+
+        def progress(decoded, total):
+            if valid_id:
+                loop.call_soon_threadsafe(publish, decoded, total)
+
+        result = await run_analysis(pipeline, video_path, csv_path, settings, progress)
+        if result.form_feedback and "coaching_signals" in result.form_feedback:
+            result.coaching_token = state.coaching.remember(
+                result.frames_processed, result.frames_with_person, result.repetitions,
+                result.form_feedback["coaching_signals"])
+            result.hosted_coaching_enabled = state.coaching.provider is not None
+        logger.info("Video bytes=%d temp_copy=%.3fs pipeline_load=%.3fs pipeline_and_report=%.3fs",
+                    copied, copy_done-started, pipeline_ready-copy_done, perf_counter()-pipeline_ready)
+        return result
     finally:
-        # Always runs, even when the file type is refused: the upload is
-        # closed, and the temporary folder is removed if one was created.
-        if work_directory is not None:
-            remove_work_directory(work_directory)
-        await file.close()
+        try:
+            if work_directory is not None:
+                remove_work_directory(work_directory)
+            await file.close()
+        finally:
+            if owns_slot:
+                if valid_id:
+                    state.analysis_progress.pop(analysis_id, None)
+                state.video_busy = False
 
 
 # ===========================================================================
@@ -428,6 +506,9 @@ async def handle_api_error(request: Request, error: ApiError) -> JSONResponse:
 
 async def handle_validation_error(
         request: Request, error: RequestValidationError) -> JSONResponse:
+    if request.url.path == "/coaching":
+        return error_response(422, "invalid_coaching_request",
+                              "Send a valid coaching token and experience level.")
     # FastAPI's default answer lists internal field details; send a plain one.
     return error_response(
         422, "invalid_request",
@@ -444,6 +525,8 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
         description="Upload a recorded push-up video and get the analysis "
                     "summary as JSON.")
     app.dependency_overrides[get_settings] = lambda: settings
+    app.state.video_busy = False
+    app.state.analysis_progress = {}
 
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
@@ -466,7 +549,10 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
                     too_large = file_too_large_error(settings.max_upload_bytes)
                     return error_response(too_large.status_code, too_large.code,
                                           too_large.message)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path == ANALYZE_PATH:
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     # Added LAST so it wraps everything: even the error answers above carry the
     # CORS headers a browser needs to read them.
@@ -475,14 +561,19 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
         allow_origins=list(settings.allowed_origins),   # explicit, never "*"
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "Accept"],
+        allow_headers=["Content-Type", "Accept", "X-Analysis-ID"],
     )
 
     app.include_router(router)
+    from coaching import CoachingService, router as coaching_router
+    app.state.coaching = CoachingService.from_environment()
+    app.include_router(coaching_router)
 
     # Additive live webcam endpoint. Existing recorded-video routes are unchanged.
     from live_ws import router as live_router
     app.state.live_allowed_origins = settings.allowed_origins
+    app.state.active_live_sessions = 0
+    app.state.max_live_sessions = 2
     app.include_router(live_router)
     return app
 

@@ -25,9 +25,9 @@ OpenCV, MediaPipe, the webcam or video files, and it prints nothing.
 
 The phase labels (defined in form_analyzer.py):
 
-    "TOP"      arms nearly straight (elbow angle >= 160 degrees)
-    "MIDDLE"   anywhere between top and bottom (elbow angle 91 - 159)
-    "BOTTOM"   arms strongly bent (elbow angle <= 90 degrees)
+    "TOP"      arms nearly straight (elbow angle >= 155 degrees)
+    "MIDDLE"   anywhere between top and bottom (elbow angle 111 - 154)
+    "BOTTOM"   arms strongly bent (elbow angle <= 110 degrees)
     "UNKNOWN"  the elbow angle was missing, so the phase could not be found
 
 What counts as ONE repetition:
@@ -113,9 +113,13 @@ class RepetitionCounter:
     def reset(self):
         """Start again from zero (count, state and tallies)."""
         self._count = 0
-        self._state = STATE_WAITING_FOR_TOP
+        self.abandon_cycle()
         self._unknown_frames = 0
         self._invalid_frames = 0
+
+    def abandon_cycle(self):
+        """Require a new TOP after losing continuity, preserving the count."""
+        self._state = STATE_WAITING_FOR_TOP
 
     # ---- Read-only information -------------------------------------------
 

@@ -54,9 +54,13 @@ only uses the left side).
 
 import argparse
 import csv
+import logging
+import math
 import os
 import sys
 from collections import namedtuple
+from dataclasses import dataclass
+from time import monotonic, perf_counter
 
 import cv2
 
@@ -66,15 +70,12 @@ from pose_adapter import (
     create_person1_detector,
     pose_data_to_landmarks,
 )
-# Person 2's own detector helpers: only used by the MediaPipe-compatible path
-# of analyze_frame() (callers that pass mp_pose.Pose objects). Importing them
-# does not start a MediaPipe model.
-from pose_detector import mp_pose, get_landmarks
 from pushup_angle_demo import analyze_landmarks
 from repetition_counter import RepetitionCounter
 
 # Print a short progress line after every this-many frames.
 PROGRESS_EVERY = 100
+logger = logging.getLogger("kineticeye.video")
 
 # What process_video() returns.
 VideoSummary = namedtuple(
@@ -171,6 +172,8 @@ def _analyze_with_mediapipe(frame, pose):
     real size of the frame.
     Returns (landmarks, (angles, analysis, notes)).
     """
+    from pose_detector import get_landmarks
+
     # The real size of the frame. OpenCV frames are NumPy arrays whose shape
     # is (height, width, colours): the HEIGHT comes first.
     frame_height, frame_width = frame.shape[:2]
@@ -282,18 +285,63 @@ def process_video(video_path, output_csv=None, progress_every=PROGRESS_EVERY):
         output_csv = default_output_path(video_path)
     check_paths(video_path, output_csv)
 
+    summary, rows = _collect_frames(video_path, progress_every=progress_every)
+    write_csv(rows, output_csv)
+    return summary._replace(output_csv=output_csv)
+
+
+@dataclass(frozen=True)
+class VideoOptions:
+    max_edge: int = 0
+    target_fps: int = 0
+    timeout_seconds: int = 90
+    max_frames: int = 3600
+
+
+class VideoTimeLimit(VideoAnalysisError):
+    """The request exceeded its cooperative processing deadline."""
+
+
+class VideoSizeLimit(VideoAnalysisError):
+    """The decoded video exceeds the service's processing limits."""
+
+
+def analyze_recorded(video_path, options, progress):
+    """Analyze an API upload and return its summary and report without a CSV."""
+    from feedback_report import build_feedback_from_rows
+
+    started = monotonic()
+    summary, rows = _collect_frames(video_path, options=options, callback=progress)
+    try:
+        feedback = build_feedback_from_rows(rows)
+    except Exception:
+        logger.exception("Optional form feedback was unavailable")
+        feedback = None
+    logger.info("Recorded analysis including feedback: %.3fs", monotonic() - started)
+    return summary, feedback
+
+
+def _collect_frames(video_path, *, progress_every=0, options=None, callback=None):
+    started = monotonic()
+    deadline = started + options.timeout_seconds if options else math.inf
     capture = open_video(video_path)
     detector = None
     rows = []
     frames_with_person = 0
     counter = RepetitionCounter()
+    decoded = 0
+    decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
         total_frames = get_total_frames(capture)
+        if options and total_frames and total_frames > options.max_frames:
+            raise VideoSizeLimit("Video has too many frames.")
+        spacing = 1.
+        if options and options.target_fps:
+            source_fps = capture.get(cv2.CAP_PROP_FPS)
+            if math.isfinite(source_fps) and source_fps > options.target_fps:
+                spacing = source_fps / options.target_fps
 
-        # ONE detector for the whole video (this starts the MediaPipe model).
-        # static_image_mode=False: this is a VIDEO, so MediaPipe tracks the
-        # person from one frame to the next instead of searching from scratch
-        # every time. The other settings match Person 1's webcam script.
+        init_start = perf_counter()
         try:
             detector = create_person1_detector(
                 static_image_mode=False,
@@ -304,27 +352,40 @@ def process_video(video_path, output_csv=None, progress_every=PROGRESS_EVERY):
             )
         except Person1DetectorError as error:
             raise VideoAnalysisError(str(error)) from error
+        init_seconds = perf_counter() - init_start
 
-        frame_number = 0            # zero-based, counts EVERY decoded frame
         while True:
+            if monotonic() >= deadline:
+                raise VideoTimeLimit("Video analysis exceeded its processing time limit.")
+            mark = perf_counter()
             success, frame = capture.read()
+            decode_seconds += perf_counter() - mark
             if not success or frame is None:
-                break               # end of the video
+                break
+            frame_number = decoded
+            decoded += 1
+            if options:
+                height, width = frame.shape[:2]
+                if decoded > options.max_frames or height * width > 3840 * 2160:
+                    raise VideoSizeLimit("Video exceeds the frame count or resolution limit.")
+            if frame_number >= int(len(rows) * spacing):
+                if options and options.max_edge:
+                    mark = perf_counter()
+                    frame = _resize_frame(frame, options.max_edge)
+                    resize_seconds += perf_counter() - mark
+                mark = perf_counter()
+                row, person_found = analyze_frame(frame, frame_number, detector)
+                analysis_seconds += perf_counter() - mark
+                rows.append(row)
+                frames_with_person += person_found
+                counter.update(row["rule_movement_phase"])
 
-            row, person_found = analyze_frame(frame, frame_number, detector)
-            rows.append(row)
-            frames_with_person += person_found
-            # Exactly one update per decoded frame. A frame with no usable
-            # phase is UNKNOWN, which leaves the counter unchanged.
-            counter.update(row["rule_movement_phase"])
-            frame_number += 1
-
-            if progress_every and frame_number % progress_every == 0:
+            if callback and (decoded == 1 or decoded % 10 == 0):
+                callback(decoded, total_frames)
+            if progress_every and decoded % progress_every == 0:
                 of_total = f" of about {total_frames}" if total_frames else ""
-                print(f"  Processed {frame_number}{of_total} frames...",
-                      flush=True)
+                print(f"  Processed {decoded}{of_total} frames...", flush=True)
     finally:
-        # Release BOTH resources, even if closing the detector fails.
         try:
             if detector is not None:
                 detector.close()
@@ -335,10 +396,22 @@ def process_video(video_path, output_csv=None, progress_every=PROGRESS_EVERY):
         raise VideoAnalysisError(
             f"No frames could be read from {video_path}. "
             "The video may be empty or damaged.")
+    if options:
+        logger.info(
+            "Video frames decoded=%d analyzed=%d initialization=%.3fs decode=%.3fs "
+            "resize=%.3fs inference_and_features=%.3fs total=%.3fs",
+            decoded, len(rows), init_seconds, decode_seconds, resize_seconds,
+            analysis_seconds, monotonic() - started)
+    return VideoSummary(len(rows), frames_with_person, None, counter.count), rows
 
-    write_csv(rows, output_csv)
-    return VideoSummary(len(rows), frames_with_person, output_csv,
-                        counter.count)
+
+def _resize_frame(frame, max_edge):
+    height, width = frame.shape[:2]
+    scale = max_edge / max(height, width)
+    if scale >= 1:
+        return frame
+    return cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))),
+                      interpolation=cv2.INTER_AREA)
 
 
 # ===========================================================================

@@ -1,0 +1,128 @@
+import csv
+import re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+from uuid import uuid4
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+import api_server
+import video_analysis_demo as video
+from feedback_report import build_feedback_report
+
+UPLOAD = {"file": ("fixture.mp4", b"fixture", "video/mp4")}
+
+
+def test_full_and_sampled_reps_and_in_memory_report(monkeypatch, tmp_path):
+    phases = ["TOP", "TOP", "MIDDLE", "MIDDLE", "BOTTOM", "BOTTOM",
+              "MIDDLE", "MIDDLE", "TOP", "TOP", "TOP", "TOP"]
+    frame = np.zeros((480, 960, 3), dtype=np.uint8)
+
+    class Capture:
+        def __init__(self):
+            self.frames = iter(phases)
+
+        def get(self, prop):
+            return 30 if prop == cv2.CAP_PROP_FPS else len(phases)
+
+        def read(self):
+            return (True, frame) if next(self.frames, None) else (False, None)
+
+        def release(self):
+            pass
+
+    class Detector:
+        def close(self):
+            pass
+
+    sizes = []
+
+    def analyze_frame(image, index, detector):
+        sizes.append(image.shape[:2])
+        phase = phases[index]
+        angle = {"TOP": 165, "MIDDLE": 130, "BOTTOM": 100}[phase]
+        row = dict.fromkeys(video.FEATURE_COLUMNS)
+        row.update(frame_number=index, elbow_angle=angle, rule_movement_phase=phase)
+        return row, True
+
+    monkeypatch.setattr(video, "open_video", lambda _: Capture())
+    monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector())
+    monkeypatch.setattr(video, "analyze_frame", analyze_frame)
+    source, output = tmp_path / "fixture.mp4", tmp_path / "frames.csv"
+    source.touch()
+    csv_summary = video.process_video(source, output, progress_every=0)
+    with output.open(newline="") as stream:
+        assert len(list(csv.DictReader(stream))) == len(phases)
+
+    full, report = video.analyze_recorded(source, video.VideoOptions(), None)
+    assert full.repetitions == csv_summary.repetitions == 1
+    assert full.output_csv is None and report == build_feedback_report(output)
+    assert sizes[-1] == (480, 960)
+
+    sampled, sampled_report = video.analyze_recorded(
+        source, video.VideoOptions(max_edge=640, target_fps=15), None)
+    assert sampled.repetitions == full.repetitions
+    assert sampled.frames_processed == 6 and sizes[-1] == (320, 640)
+    assert sampled_report["repetitions"][0]["end_frame"] == 8
+    assert sampled_report["coaching_signals"]["reps"]["depth"] == 1
+
+
+def test_progress_duplicate_capacity_and_release():
+    app = api_server.create_app()
+    analyzing = Event()
+    finish = Event()
+    paths = []
+
+    def recorded(path, options, publish):
+        paths.append(Path(path))
+        publish(10, 20)
+        analyzing.set()
+        assert finish.wait(5)
+        return video.VideoSummary(20, 20, None, 1), None
+
+    pipeline = api_server.VideoPipeline(None, video.VideoAnalysisError, recorded)
+    app.dependency_overrides[api_server.get_pipeline_loader] = lambda: lambda: pipeline
+    identifier = str(uuid4())
+    headers = {"X-Analysis-ID": identifier}
+    path = f"/analysis-progress/{identifier}"
+    with TestClient(app) as client, ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.post, "/analyze-video", files=UPLOAD, headers=headers)
+        try:
+            assert analyzing.wait(5)
+            progress = client.get(path)
+            assert progress.json() == {"stage": "analyzing", "frames_decoded": 10, "estimated_frames": 20}
+            assert client.post("/analyze-video", files=UPLOAD, headers=headers).status_code == 409
+            assert client.post("/analyze-video", files=UPLOAD).status_code == 503
+        finally:
+            finish.set()
+        assert pending.result(timeout=5).json()["repetitions"] == 1
+        assert client.get(path).status_code == 404
+        assert not paths[0].parent.exists()
+        assert client.post("/analyze-video", files=UPLOAD).status_code == 200
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (video.VideoTimeLimit, 504, "analysis_timeout"),
+    (video.VideoSizeLimit, 422, "video_limit_exceeded"),
+])
+def test_limits_are_safe_and_cleanup_is_preserved(failure, status, code):
+    app = api_server.create_app()
+    paths = []
+
+    def recorded(path, options, publish):
+        paths.append(Path(path))
+        raise failure("internal temporary details")
+
+    pipeline = api_server.VideoPipeline(None, video.VideoAnalysisError, recorded)
+    app.dependency_overrides[api_server.get_pipeline_loader] = lambda: lambda: pipeline
+    with TestClient(app) as client:
+        response = client.post("/analyze-video", files=UPLOAD)
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == code
+        assert not re.search("internal|kineticeye_", response.text)
+        assert not paths[0].parent.exists()
+        assert not app.state.video_busy
