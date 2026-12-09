@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -103,6 +104,77 @@ def test_progress_duplicate_capacity_and_release():
         assert client.get(path).status_code == 404
         assert not paths[0].parent.exists()
         assert client.post("/analyze-video", files=UPLOAD).status_code == 200
+
+
+def test_disconnect_stops_frame_processing_and_releases_upload(monkeypatch, tmp_path):
+    app = api_server.create_app()
+    analysis_id = str(uuid4())
+    work = tmp_path / "recorded"
+    work.mkdir()
+    monkeypatch.setattr(api_server, "make_work_directory", lambda: str(work))
+    first_frame = Event()
+    capture_released = Event()
+    closed = Event()
+    disconnected_during_frame = Event()
+    analyzed_frames = []
+    monkeypatch.setattr(api_server, "Event", lambda: disconnected_during_frame)
+    frame = np.zeros((12, 12, 3), dtype=np.uint8)
+
+    class Capture:
+        def get(self, _):
+            return 20
+
+        def read(self):
+            return True, frame
+
+        def release(self):
+            capture_released.set()
+
+    class Detector:
+        def close(self):
+            closed.set()
+
+    def analyze_frame(image, index, detector):
+        analyzed_frames.append(index)
+        first_frame.set()
+        assert disconnected_during_frame.wait(3)
+        return {"rule_movement_phase": "TOP"}, True
+
+    monkeypatch.setattr(video, "open_video", lambda _: Capture())
+    monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector())
+    monkeypatch.setattr(video, "analyze_frame", analyze_frame)
+    pipeline = api_server.VideoPipeline(None, video.VideoAnalysisError, video.analyze_recorded)
+    app.dependency_overrides[api_server.get_pipeline_loader] = lambda: lambda: pipeline
+
+    async def request_then_disconnect():
+        body = (b'--fixture\r\nContent-Disposition: form-data; name="file"; '
+                b'filename="fixture.mp4"\r\nContent-Type: video/mp4\r\n\r\nfixture\r\n--fixture--\r\n')
+        scope = {
+            "type": "http", "method": "POST", "path": "/analyze-video",
+            "query_string": b"", "headers": [
+                (b"content-type", b"multipart/form-data; boundary=fixture"),
+                (b"x-analysis-id", analysis_id.encode()),
+            ],
+        }
+        next_message = {"type": "http.request", "body": body, "more_body": False}
+
+        async def receive():
+            nonlocal next_message
+            if next_message is not None:
+                message, next_message = next_message, None
+                return message
+            assert await asyncio.to_thread(first_frame.wait, 3)
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            pass
+
+        await asyncio.wait_for(app(scope, receive, send), timeout=5)
+
+    asyncio.run(request_then_disconnect())
+    assert analyzed_frames == [0] and capture_released.is_set() and closed.is_set()
+    assert not work.exists()
+    assert not app.state.video_busy and analysis_id not in app.state.analysis_progress
 
 
 @pytest.mark.parametrize(("failure", "status", "code"), [

@@ -61,7 +61,9 @@ import os
 import re
 import shutil
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
+from threading import Event
 from time import perf_counter
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Tuple, Type
 
@@ -364,7 +366,8 @@ def _load_form_feedback(csv_path: str) -> Optional[dict]:
 
 
 async def run_analysis(pipeline: VideoPipeline, video_path: str,
-                       csv_path: str, settings=None, progress=None) -> AnalysisResponse:
+                       csv_path: str, settings=None, progress=None,
+                       cancelled=None) -> AnalysisResponse:
     """
     Run the existing, BLOCKING pipeline in a worker thread (so the server can
     keep answering other requests meanwhile) and turn its summary into the
@@ -379,7 +382,8 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
         else:
             from video_analysis_demo import VideoOptions
             options = VideoOptions(settings.video_max_edge, settings.video_target_fps,
-                                   settings.video_timeout_seconds, settings.video_max_frames)
+                                   settings.video_timeout_seconds, settings.video_max_frames,
+                                   cancelled=cancelled)
             summary, feedback = await run_in_threadpool(runner, video_path, options, progress)
         return AnalysisResponse(
             frames_processed=int(summary.frames_processed),
@@ -388,10 +392,14 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING,
             form_feedback=feedback)
     except pipeline.error_class as error:
+        if runner is not None:
+            from video_analysis_demo import VideoCancelled, VideoSizeLimit, VideoTimeLimit
+            if isinstance(error, VideoCancelled):
+                logger.info("Stopped recorded analysis after the client disconnected.")
+                raise ApiError(499, "analysis_cancelled", "Video analysis was cancelled.") from error
         # The message may contain file paths: it goes to the log only.
         logger.warning("Video analysis failed: %s", error)
         if runner is not None:
-            from video_analysis_demo import VideoSizeLimit, VideoTimeLimit
             if isinstance(error, VideoTimeLimit):
                 raise ApiError(504, "analysis_timeout",
                                "Analysis took too long. Try a shorter recording.") from error
@@ -444,6 +452,8 @@ async def analyze_video(
     state = request.app.state
     work_directory = None
     owns_slot = False
+    disconnect_watcher = None
+    disconnected = Event()
     analysis_id = request.headers.get("x-analysis-id", "")
     valid_id = re.fullmatch(r"[a-f0-9-]{36}", analysis_id) is not None
     loop = asyncio.get_running_loop()
@@ -454,6 +464,12 @@ async def analyze_video(
             state.analysis_progress[analysis_id] = {
                 "stage": "analyzing", "frames_decoded": decoded, "estimated_frames": total}
 
+    async def watch_disconnect():
+        # FastAPI has already read the multipart body before invoking the route.
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        disconnected.set()
+
     try:
         extension = validate_upload_filename(file.filename, settings)
         if valid_id and analysis_id in state.analysis_progress:
@@ -463,6 +479,8 @@ async def analyze_video(
         state.video_busy = owns_slot = True
         if valid_id:
             state.analysis_progress[analysis_id] = {"stage": "preparing"}
+        if isinstance(request, Request):
+            disconnect_watcher = asyncio.create_task(watch_disconnect())
         work_directory = make_work_directory()
         video_path = os.path.join(work_directory, "upload" + extension)
         csv_path = os.path.join(work_directory, "features.csv")
@@ -475,7 +493,8 @@ async def analyze_video(
             if valid_id:
                 loop.call_soon_threadsafe(publish, decoded, total)
 
-        result = await run_analysis(pipeline, video_path, csv_path, settings, progress)
+        result = await run_analysis(
+            pipeline, video_path, csv_path, settings, progress, disconnected.is_set)
         if result.form_feedback and "coaching_signals" in result.form_feedback:
             result.coaching_token = state.coaching.remember(
                 result.frames_processed, result.frames_with_person, result.repetitions,
@@ -486,14 +505,20 @@ async def analyze_video(
         return result
     finally:
         try:
-            if work_directory is not None:
-                remove_work_directory(work_directory)
-            await file.close()
+            if disconnect_watcher is not None:
+                disconnect_watcher.cancel()
+                with suppress(asyncio.CancelledError):
+                    await disconnect_watcher
         finally:
-            if owns_slot:
-                if valid_id:
-                    state.analysis_progress.pop(analysis_id, None)
-                state.video_busy = False
+            try:
+                if work_directory is not None:
+                    remove_work_directory(work_directory)
+                await file.close()
+            finally:
+                if owns_slot:
+                    if valid_id:
+                        state.analysis_progress.pop(analysis_id, None)
+                    state.video_busy = False
 
 
 # ===========================================================================

@@ -61,6 +61,7 @@ import sys
 from collections import namedtuple
 from dataclasses import dataclass
 from time import monotonic, perf_counter
+from typing import Callable
 
 import cv2
 
@@ -296,6 +297,11 @@ class VideoOptions:
     target_fps: int = 0
     timeout_seconds: int = 90
     max_frames: int = 3600
+    cancelled: Callable[[], bool] | None = None
+
+
+class VideoCancelled(VideoAnalysisError):
+    """The upload client disconnected before analysis finished."""
 
 
 class VideoTimeLimit(VideoAnalysisError):
@@ -324,6 +330,9 @@ def analyze_recorded(video_path, options, progress):
 def _collect_frames(video_path, *, progress_every=0, options=None, callback=None):
     started = monotonic()
     deadline = started + options.timeout_seconds if options else math.inf
+    cancelled = options.cancelled if options else None
+    if cancelled and cancelled():
+        raise VideoCancelled()
     capture = open_video(video_path)
     detector = None
     rows = []
@@ -355,6 +364,8 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
         init_seconds = perf_counter() - init_start
 
         while True:
+            if cancelled and cancelled():
+                raise VideoCancelled()
             if monotonic() >= deadline:
                 raise VideoTimeLimit("Video analysis exceeded its processing time limit.")
             mark = perf_counter()
