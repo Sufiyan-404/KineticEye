@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 import live_ws
 import pose_adapter
 from api_server import create_app
+from test_pushup_posture import plank_points, pose_data
 
 ORIGIN = {"origin": "http://localhost:5173"}
-FRAME = cv2.imencode(".jpg", np.zeros((160, 200, 3), np.uint8))[1].tobytes()
-WRISTS = {"top": (160, 40), "bottom": (100, 100), "middle": (145, 85)}
+FRAME = cv2.imencode(".jpg", np.zeros((360, 640, 3), np.uint8))[1].tobytes()
 
 
 class Detector:
@@ -17,34 +17,39 @@ class Detector:
 
     def detect_pose(self, frame, draw):
         side, phase = self.sample
-        points = {f"{side}_{joint}": point for joint, point in
-                  (("shoulder", (40, 40)), ("elbow", (100, 40)), ("wrist", WRISTS[phase]))}
-        return frame, {"pose_detected": True, "landmarks": points,
-                       "visibility": dict.fromkeys(points, 0.2 if side == "hidden" else 0.99)}
+        if side == "hidden":
+            return frame, pose_data({})
+        return frame, pose_data(plank_points(phase), side)
 
     def close(self):
         self.closed = True
 
 
-def sample(socket, detector, side, phase):
+def sample(socket, detector, clock, side, phase, frames=1):
     detector.sample = side, phase
-    socket.send_bytes(FRAME)
-    return socket.receive_json()
+    for _ in range(frames):
+        clock[0] += .07
+        socket.send_bytes(FRAME)
+        result = socket.receive_json()
+    return result
 
 
 def test_right_side_full_partial_and_stationary_cycles(monkeypatch):
     detector = Detector()
+    clock = [1.]
+    monkeypatch.setattr(live_ws, "monotonic", lambda: clock[0])
     monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
     with TestClient(create_app()) as client:
         with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
             assert ws.receive_json()["type"] == "ready"
-            phases = ["bottom", "top", "middle", "top", "bottom", "bottom", "top", "top"]
-            results = [sample(ws, detector, "right", phase) for phase in phases]
+            phases = ["bottom", "top", "middle", "top", "bottom", "top", "top"]
+            results = [sample(ws, detector, clock, "right", phase, frames=4) for phase in phases]
             assert [r["phase"].lower() for r in results] == phases
-            assert [r["repetitions"] for r in results] == [0, 0, 0, 0, 0, 0, 1, 1]
+            assert [r["repetitions"] for r in results] == [0, 0, 0, 0, 0, 1, 1]
+            sample(ws, detector, clock, "right", "bottom", frames=4)
             ws.send_json({"type": "reset"})
             assert ws.receive_json() == {"type": "reset", "repetitions": 0}
-            assert sample(ws, detector, "right", "top")["repetitions"] == 0
+            assert sample(ws, detector, clock, "right", "top", frames=4)["repetitions"] == 0
     assert detector.closed
 
 
@@ -57,20 +62,42 @@ def test_sessions_and_tracking_continuity(monkeypatch):
     with TestClient(create_app()) as client:
         with client.websocket_connect("/ws/live", headers=ORIGIN) as one:
             assert one.receive_json()["type"] == "ready"
-            sample(one, first, "left", "top")
-            sample(one, first, "left", "bottom")
+            sample(one, first, clock, "left", "top", frames=4)
+            sample(one, first, clock, "left", "bottom", frames=4)
             with client.websocket_connect("/ws/live", headers=ORIGIN) as two:
                 assert two.receive_json()["type"] == "ready"
-                assert sample(two, second, "right", "top")["repetitions"] == 0
-                assert sample(one, first, "left", "top")["repetitions"] == 1
-                sample(one, first, "left", "bottom")
-                assert sample(one, first, "right", "top")["repetitions"] == 1
-                sample(one, first, "right", "bottom")
+                assert sample(two, second, clock, "right", "top", frames=4)["repetitions"] == 0
+                assert sample(one, first, clock, "left", "top", frames=4)["repetitions"] == 1
+                sample(one, first, clock, "left", "bottom", frames=4)
+                assert sample(one, first, clock, "right", "top", frames=4)["repetitions"] == 1
+                sample(one, first, clock, "right", "bottom", frames=4)
                 clock[0] += 2
-                assert sample(one, first, "right", "top")["repetitions"] == 1
-                sample(two, second, "right", "top")
-                sample(two, second, "right", "bottom")
-                result = sample(two, second, "hidden", "bottom")
+                assert sample(one, first, clock, "right", "top", frames=4)["repetitions"] == 1
+                sample(two, second, clock, "right", "top", frames=4)
+                sample(two, second, clock, "right", "bottom", frames=4)
+                result = sample(two, second, clock, "hidden", "bottom")
                 assert result["phase"] == "UNKNOWN" and result["repetitions"] == 0
-                assert sample(two, second, "right", "top")["repetitions"] == 1
+                assert result["readiness"] == "tracking_lost"
+                assert sample(two, second, clock, "right", "top", frames=4)["repetitions"] == 0
     assert first.closed and second.closed
+
+
+def test_frame_ids_are_optional_and_stay_associated_across_reset(monkeypatch):
+    detector = Detector()
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
+    with TestClient(create_app()) as client:
+        with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_bytes(FRAME)
+            assert "frame_id" not in ws.receive_json()
+            ws.send_json({"type": "frame", "id": 12})
+            ws.send_bytes(FRAME)
+            assert ws.receive_json()["frame_id"] == 12
+            ws.send_json({"type": "frame", "id": 13})
+            ws.send_bytes(b"bad jpeg")
+            assert ws.receive_json()["frame_id"] == 13
+            ws.send_json({"type": "frame", "id": 14})
+            ws.send_json({"type": "reset"})
+            assert ws.receive_json() == {"type": "reset", "repetitions": 0}
+            ws.send_bytes(FRAME)
+            assert "frame_id" not in ws.receive_json()

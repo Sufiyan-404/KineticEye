@@ -147,6 +147,19 @@ For Codex Cloud, start Uvicorn on port `8010` and set `VITE_API_BASE_URL=http://
 
 ## Browser checks
 
+### Push-up posture and overlay acceptance
+
+- On Windows and macOS Chrome, position the camera side-on, showing shoulder, elbow, wrist, hip and ankle. Hold the top briefly and count a slow set on each side. Repeat with a mild form deviation. Check that guidance appears and the rep can still count.
+- Perform upright elbow bends, curls and overhead presses, then hold a stationary plank. Expect zero new reps. Start a rep, stand up or hide a required joint, then return to the top. Check that the incomplete rep is discarded and that Reset clears completed reps.
+- Upload clips of standing elbow bends and several manually counted push-ups. Compare the count, per-rep feedback, and original frame indexes. Verify at normal playback and with the optional analysis FPS cap.
+- Test fast and slow arm movement with landscape and portrait cameras and resize the browser. The canvas and video share the same contain-fit. A mirrored presentation must transform both together. The shipped preview is unmirrored. It keeps MediaPipe’s built-in smoothing and clears visual results older than 250 ms without altering measured angles or counts.
+
+Live and uploaded-video analysis share a detector-independent posture gate using aspect-correct pixel landmarks. The estimated support line runs between the wrist and ankle. The gate checks its slope, projected body alignment, hip and arm geometry, and shoulder clearance above that line. Wrist and ankle drift, side switches, abrupt location or scale changes, and missing required joints invalidate partial reps. The comparison uses projected body-length ratios to allow moderate camera roll and imperfect form. Single-camera projection cannot determine true depth, reliably identify an athlete, or reliably distinguish every near-horizontal exercise. Occlusion, steep angles, extreme foreshortening, elevated feet or hands, knees-down variations, and unusually fast or shallow reps can reduce recall. The standalone legacy CSV command and reports built from legacy CSVs retain phase-only behavior.
+
+Provisional defaults live in `PushupRules`. `KINETICEYE_PUSHUP_RULES` accepts a JSON object of numeric overrides, such as `{"ready_seconds":0.12,"min_descent":0.09}`, and applies to new live sessions and uploads. Defaults include 0.5 required visibility, roughly 33° maximum support-line tilt, 0.10 s top acquisition, 0.055 s phase dwell, 5° hold hysteresis, 0.25 s minimum cycle time and 1.5 s maximum gap. The default minimum shoulder descent is 8% of the image-plane shoulder-to-ankle length. Upload timing uses original source frame indexes and reported FPS, with a 30 FPS fallback for missing metadata. Calibrate on labeled sets before changing the defaults.
+
+The development console reports time to camera playback, readiness, first overlay, encoding, round trip, overlay age and analyzed FPS. Use the same Windows and macOS camera placement, speed, lighting and build when comparing jitter and fast-motion displacement. The capture cap remains one frame every 67 ms with one in flight. Replies drive capture scheduling to avoid waiting for the next polling tick, and the client skips duplicate decoded frames.
+
 Open `http://localhost:5173`. The sign-in screen is a prototype and uses values only to navigate locally. To replay the browser smoke test with mock network responses, run these commands from the project root in **VS Code PowerShell** after the frontend build.
 
 ```powershell

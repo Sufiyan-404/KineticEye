@@ -14,45 +14,48 @@ from fastapi.testclient import TestClient
 import api_server
 import video_analysis_demo as video
 from feedback_report import build_feedback_report
+from test_pushup_posture import plank_points, pose_data
 
 UPLOAD = {"file": ("fixture.mp4", b"fixture", "video/mp4")}
 
 
 def test_full_and_sampled_reps_and_in_memory_report(monkeypatch, tmp_path):
-    phases = ["TOP", "TOP", "MIDDLE", "MIDDLE", "BOTTOM", "BOTTOM",
-              "MIDDLE", "MIDDLE", "TOP", "TOP", "TOP", "TOP"]
+    phases = ["top"] * 8 + ["middle"] * 4 + ["bottom"] * 8 + ["middle"] * 4 + ["top"] * 8
     frame = np.zeros((480, 960, 3), dtype=np.uint8)
+    sizes = []
+    source_indexes = []
 
     class Capture:
         def __init__(self):
-            self.frames = iter(phases)
+            source_indexes.clear()
+            self.index = 0
 
         def get(self, prop):
             return 30 if prop == cv2.CAP_PROP_FPS else len(phases)
 
         def read(self):
-            return (True, frame) if next(self.frames, None) else (False, None)
+            if self.index == len(phases):
+                return False, None
+            source_indexes.append(self.index)
+            self.index += 1
+            return True, frame
 
         def release(self):
             pass
 
     class Detector:
+        def detect_pose(self, image, draw):
+            sizes.append(image.shape[:2])
+            scale = image.shape[1] / 640
+            points = {name: (x * scale, y * scale)
+                      for name, (x, y) in plank_points(phases[source_indexes[-1]]).items()}
+            return image, pose_data(points)
+
         def close(self):
             pass
 
-    sizes = []
-
-    def analyze_frame(image, index, detector):
-        sizes.append(image.shape[:2])
-        phase = phases[index]
-        angle = {"TOP": 165, "MIDDLE": 130, "BOTTOM": 100}[phase]
-        row = dict.fromkeys(video.FEATURE_COLUMNS)
-        row.update(frame_number=index, elbow_angle=angle, rule_movement_phase=phase)
-        return row, True
-
     monkeypatch.setattr(video, "open_video", lambda _: Capture())
     monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector())
-    monkeypatch.setattr(video, "analyze_frame", analyze_frame)
     source, output = tmp_path / "fixture.mp4", tmp_path / "frames.csv"
     source.touch()
     csv_summary = video.process_video(source, output, progress_every=0)
@@ -61,14 +64,15 @@ def test_full_and_sampled_reps_and_in_memory_report(monkeypatch, tmp_path):
 
     full, report = video.analyze_recorded(source, video.VideoOptions(), None)
     assert full.repetitions == csv_summary.repetitions == 1
-    assert full.output_csv is None and report == build_feedback_report(output)
+    assert full.output_csv is None and full.frames_processed == len(phases)
+    assert len(report["repetitions"]) == len(build_feedback_report(output)["repetitions"]) == 1
     assert sizes[-1] == (480, 960)
 
     sampled, sampled_report = video.analyze_recorded(
         source, video.VideoOptions(max_edge=640, target_fps=15), None)
     assert sampled.repetitions == full.repetitions
-    assert sampled.frames_processed == 6 and sizes[-1] == (320, 640)
-    assert sampled_report["repetitions"][0]["end_frame"] == 8
+    assert sampled.frames_processed == len(phases) // 2 and sizes[-1] == (320, 640)
+    assert sampled_report["repetitions"][0]["end_frame"] == report["repetitions"][0]["end_frame"] == 26
     assert sampled_report["coaching_signals"]["reps"]["depth"] == 1
 
 
@@ -131,18 +135,17 @@ def test_disconnect_stops_frame_processing_and_releases_upload(monkeypatch, tmp_
             capture_released.set()
 
     class Detector:
+        def detect_pose(self, image, draw):
+            analyzed_frames.append(image)
+            first_frame.set()
+            assert disconnected_during_frame.wait(3)
+            return image, pose_data({})
+
         def close(self):
             closed.set()
 
-    def analyze_frame(image, index, detector):
-        analyzed_frames.append(index)
-        first_frame.set()
-        assert disconnected_during_frame.wait(3)
-        return {"rule_movement_phase": "TOP"}, True
-
     monkeypatch.setattr(video, "open_video", lambda _: Capture())
     monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector())
-    monkeypatch.setattr(video, "analyze_frame", analyze_frame)
     pipeline = api_server.VideoPipeline(None, video.VideoAnalysisError, video.analyze_recorded)
     app.dependency_overrides[api_server.get_pipeline_loader] = lambda: lambda: pipeline
 
@@ -172,7 +175,7 @@ def test_disconnect_stops_frame_processing_and_releases_upload(monkeypatch, tmp_
         await asyncio.wait_for(app(scope, receive, send), timeout=5)
 
     asyncio.run(request_then_disconnect())
-    assert analyzed_frames == [0] and capture_released.is_set() and closed.is_set()
+    assert len(analyzed_frames) == 1 and capture_released.is_set() and closed.is_set()
     assert not work.exists()
     assert not app.state.video_busy and analysis_id not in app.state.analysis_progress
 

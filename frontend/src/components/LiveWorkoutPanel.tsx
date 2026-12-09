@@ -1,15 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { API_BASE } from "../lib/analysisApi";
+import { captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "../lib/liveFrame";
 
 type Point = { x: number; y: number };
 type Analysis = {
   type: "analysis";
+  frame_id?: number;
   width: number; height: number; detected: boolean;
   repetitions: number; phase: string;
   angles: { elbow_angle: number | null; shoulder_angle: number | null; hip_angle: number | null };
   landmarks: Record<string, Point>;
+  posture_status?: "valid" | "valid_with_observations" | "incorrect_posture" | "insufficient_tracking" | "ambiguous";
+  form_observations?: string[];
+  readiness?: "positioning" | "ready" | "active" | "paused" | "tracking_lost";
 };
+
+function postureGuidance(report: Analysis) {
+  if (report.readiness === "tracking_lost") return "Tracking lost. Counting paused until you return to a stable push-up position.";
+  if (report.posture_status === "insufficient_tracking") return "Counting paused. Keep your shoulder, elbow, wrist, hip and ankle visible from the side.";
+  if (report.posture_status === "incorrect_posture") return "Counting paused. Position yourself for a side-view push-up.";
+  if (report.posture_status === "ambiguous") return "Counting paused. Adjust your side view so your supporting hand and body are clear.";
+  if (report.readiness === "positioning") return "Counting paused. Hold the top of a push-up briefly.";
+  if (report.readiness === "ready") return "Ready to begin.";
+  if (report.readiness === "active") return "Repetition analysis active.";
+  return null;
+}
 const BONES: [string, string][] = [
   ["left_shoulder","left_elbow"],["left_elbow","left_wrist"],
   ["right_shoulder","right_elbow"],["right_elbow","right_wrist"],
@@ -18,13 +34,20 @@ const BONES: [string, string][] = [
   ["left_shoulder","right_shoulder"],["left_hip","right_hip"],
 ];
 const LIVE_URL = `${API_BASE.replace(/^http/, "ws")}/ws/live`;
-const FRAME_INTERVAL_MS = 67;
 const REPLY_TIMEOUT_MS = 15_000;
-function overlay(canvas: HTMLCanvasElement | null, report: Analysis) {
+function clearOverlay(canvas: HTMLCanvasElement | null) {
+  if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function overlay(canvas: HTMLCanvasElement | null, report: Analysis, width: number, height: number) {
   if (!canvas) return;
-  canvas.width = report.width; canvas.height = report.height;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext("2d"); if (!ctx) return;
   ctx.clearRect(0,0,canvas.width,canvas.height);
+  const scale = overlayScale(width, height, report.width, report.height);
+  ctx.save();
+  ctx.scale(scale.x, scale.y);
   ctx.lineCap = "round";
   for (const [a,b] of BONES) {
     const p = report.landmarks[a], q = report.landmarks[b]; if (!p || !q) continue;
@@ -36,6 +59,7 @@ function overlay(canvas: HTMLCanvasElement | null, report: Analysis) {
     ctx.beginPath(); ctx.arc(point.x,point.y,4.5,0,Math.PI*2);
     ctx.fillStyle = "#05100c"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#9bffda"; ctx.stroke();
   }
+  ctx.restore();
 }
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
@@ -46,6 +70,8 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
   const stream = useRef<MediaStream|null>(null);
   const socket = useRef<WebSocket|null>(null);
   const interval = useRef<number|null>(null);
+  const captureTimer = useRef<number | undefined>(undefined);
+  const overlayTimer = useRef<number | undefined>(undefined);
   const pending = useRef<number | null>(null);
   const active = useRef<symbol | null>(null);
   const ready = useRef(false);
@@ -63,6 +89,8 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     setRunning(false);
     if (interval.current != null) clearInterval(interval.current);
     interval.current = null;
+    clearTimeout(captureTimer.current);
+    clearTimeout(overlayTimer.current);
     const ws = socket.current;
     socket.current = null;
     if (ws) {
@@ -74,7 +102,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
-    canvas.current?.getContext("2d")?.clearRect(0, 0, canvas.current.width, canvas.current.height);
+    clearOverlay(canvas.current);
     setStatus("Disconnected");
   }, []);
 
@@ -90,7 +118,11 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
     }
     const attempt = Symbol();
     const startedAt = performance.now();
-    let sentAt: number | null = null;
+    let sent: {id: number; at: number; width: number; height: number} | null = null;
+    let nextId = 0;
+    let tagged = false;
+    let previousCapture = -Infinity;
+    let previousVideoFrame = -1;
     let firstAnalysisAt: number | null = null;
     let firstPoseSeen = false;
     let analyzedFrames = 0;
@@ -110,44 +142,110 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       video.current.srcObject = feed;
       await video.current.play();
       if (active.current !== attempt) return;
+      if (import.meta.env.DEV) {
+        console.debug("[KineticEye live] start to camera playback (ms)", performance.now() - startedAt);
+      }
       const ws = new WebSocket(LIVE_URL);
       socket.current = ws;
       pending.current = performance.now();
       setStatus("Connecting to pose engine…");
+
+      const scheduleCapture = (delay = captureDelay(performance.now(), previousCapture)) => {
+        clearTimeout(captureTimer.current);
+        captureTimer.current = window.setTimeout(captureFrame, delay);
+      };
+
+      const captureFrame = () => {
+        if (active.current !== attempt || !ready.current || pending.current != null ||
+            resetPending.current || ws.readyState !== WebSocket.OPEN) return;
+        const source = video.current;
+        const frame = capture.current;
+        if (!source || !frame || !source.videoWidth || !source.videoHeight) {
+          scheduleCapture(16);
+          return;
+        }
+        const videoFrame = source.getVideoPlaybackQuality?.().totalVideoFrames || source.currentTime;
+        if (videoFrame === previousVideoFrame) {
+          scheduleCapture(16);
+          return;
+        }
+        const context = frame.getContext("2d");
+        if (!context) return;
+        const frameStarted = performance.now();
+        const width = source.videoWidth;
+        const height = source.videoHeight;
+        const size = captureSize(width, height);
+        if (frame.width !== size.width) frame.width = size.width;
+        if (frame.height !== size.height) frame.height = size.height;
+        context.drawImage(source, 0, 0, frame.width, frame.height);
+        previousVideoFrame = videoFrame;
+        previousCapture = frameStarted;
+        pending.current = frameStarted;
+        frame.toBlob(blob => {
+          if (active.current !== attempt || pending.current !== frameStarted || resetPending.current) return;
+          if (!blob || ws.readyState !== WebSocket.OPEN) {
+            pending.current = null;
+            scheduleCapture();
+            return;
+          }
+          const id = ++nextId;
+          sent = {id, at: performance.now(), width, height};
+          // Older servers ignore this command and still accept the JPEG.
+          ws.send(JSON.stringify({type: "frame", id}));
+          ws.send(blob);
+        }, "image/jpeg", .68);
+      };
+
       ws.onmessage = event => {
         if (active.current !== attempt) return;
-        let reply: Analysis | {type: string; message?: string};
+        let reply: Analysis | {type: string; message?: string; frame_id?: number};
         try { reply = JSON.parse(event.data); } catch { return; }
         if (reply.type === "ready") {
           ready.current = true;
           pending.current = null;
           setStatus("Connected · live tracking");
+          scheduleCapture();
           if (import.meta.env.DEV) {
             console.debug("[KineticEye live] start to backend ready (ms)", performance.now() - startedAt);
           }
         } else if (reply.type === "analysis") {
           const capturedAt = pending.current;
-          if (resetPending.current || capturedAt == null || sentAt == null) return;
+          if (resetPending.current || capturedAt == null || sent == null ||
+              !responseMatches(sent.id, reply.frame_id, tagged)) return;
+          tagged ||= reply.frame_id !== undefined;
           const receivedAt = performance.now();
           const report = reply as Analysis;
           setError("");
           setAnalysis(report);
-          overlay(canvas.current, report);
+          const lifetime = overlayLifetime(capturedAt, receivedAt);
+          const sourceMatches = video.current?.videoWidth === sent.width && video.current.videoHeight === sent.height;
+          const drewPose = lifetime > 0 && sourceMatches && report.detected &&
+            report.width > 0 && report.height > 0 && Object.keys(report.landmarks).length > 0;
+          clearTimeout(overlayTimer.current);
+          if (drewPose) {
+            overlay(canvas.current, report, sent.width, sent.height);
+            overlayTimer.current = window.setTimeout(() => clearOverlay(canvas.current), lifetime);
+          } else {
+            clearOverlay(canvas.current);
+          }
           if (import.meta.env.DEV) {
             const overlayDrawnAt = performance.now();
             if (firstAnalysisAt == null) {
               firstAnalysisAt = receivedAt;
               console.debug("[KineticEye live] start to first analysis (ms)", receivedAt - startedAt);
             }
-            if (!firstPoseSeen && report.detected && Object.keys(report.landmarks).length > 0) {
+            if (!firstPoseSeen && drewPose) {
               firstPoseSeen = true;
               console.debug("[KineticEye live] start to first visible pose (ms)", receivedAt - startedAt);
             }
             analyzedFrames++;
             if (analyzedFrames === 1 || receivedAt - lastMeasurementAt >= 5000) {
               console.debug("[KineticEye live] frame timing", {
-                roundTripMs: receivedAt - sentAt,
-                captureToOverlayDrawMs: overlayDrawnAt - capturedAt,
+                captureAndEncodingMs: sent.at - capturedAt,
+                roundTripMs: receivedAt - sent.at,
+                captureToOverlayDrawMs: drewPose ? overlayDrawnAt - capturedAt : undefined,
+                skeletonAgeMs: receivedAt - capturedAt,
+                overlayDrawn: drewPose,
                 analyzedFps: receivedAt > firstAnalysisAt
                   ? (analyzedFrames - 1) * 1000 / (receivedAt - firstAnalysisAt)
                   : undefined,
@@ -155,21 +253,28 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
               lastMeasurementAt = receivedAt;
             }
           }
-          sentAt = null;
+          sent = null;
           pending.current = null;
+          scheduleCapture();
         } else if (reply.type === "reset") {
           resetPending.current = false;
           setAnalysis(null);
-          const display = canvas.current;
-          display?.getContext("2d")?.clearRect(0, 0, display.width, display.height);
-          sentAt = null;
+          clearTimeout(overlayTimer.current);
+          clearOverlay(canvas.current);
+          sent = null;
           pending.current = null;
+          scheduleCapture();
         } else if (reply.type === "error") {
+          if (ready.current && (!sent || resetPending.current ||
+              !responseMatches(sent.id, reply.frame_id, tagged))) return;
           setError(reply.message || "Live analysis error");
           if (!ready.current) stop();
-          else if (!resetPending.current) {
-            sentAt = null;
+          else {
+            sent = null;
             pending.current = null;
+            clearTimeout(overlayTimer.current);
+            clearOverlay(canvas.current);
+            scheduleCapture();
           }
         }
       };
@@ -185,30 +290,8 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
         if (pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
           stop();
           setError("The pose server took too long to respond. Start a new live session.");
-          return;
         }
-        const source = video.current;
-        const frame = capture.current;
-        if (!ready.current || !source?.videoWidth || !frame || pending.current != null ||
-            ws.readyState !== WebSocket.OPEN) return;
-        const context = frame.getContext("2d");
-        if (!context) return;
-        const frameStarted = performance.now();
-        const scale = Math.min(1, 640 / source.videoWidth, 480 / source.videoHeight);
-        frame.width = Math.round(source.videoWidth * scale);
-        frame.height = Math.round(source.videoHeight * scale);
-        context.drawImage(source, 0, 0, frame.width, frame.height);
-        pending.current = frameStarted;
-        frame.toBlob(blob => {
-          if (active.current !== attempt || pending.current !== frameStarted || resetPending.current) return;
-          if (!blob || ws.readyState !== WebSocket.OPEN) {
-            pending.current = null;
-            return;
-          }
-          sentAt = performance.now();
-          ws.send(blob);
-        }, "image/jpeg", .68);
-      }, FRAME_INTERVAL_MS);
+      }, 250);
     } catch (cause) {
       if (active.current !== attempt) return;
       stop();
@@ -219,6 +302,9 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
   const reset = () => {
     if (!ready.current || resetPending.current || socket.current?.readyState !== WebSocket.OPEN) return;
     resetPending.current = true;
+    clearTimeout(captureTimer.current);
+    clearTimeout(overlayTimer.current);
+    clearOverlay(canvas.current);
     pending.current = performance.now();
     socket.current.send(JSON.stringify({type: "reset"}));
   };
@@ -245,6 +331,7 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       .live-review .live-camera {position:relative;width:100%;max-width:1100px;aspect-ratio:4/3;background:radial-gradient(circle at center,#11241b,#05110c 75%);border:1px solid #376650;border-radius:20px;overflow:hidden;margin:12px 0;box-shadow:0 25px 65px rgba(0,0,0,.2)}
       .live-review .live-camera video,.live-review .live-camera canvas {position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
       .live-review .live-camera canvas {pointer-events:none}
+      .live-review .live-camera[data-mirrored="true"] :is(video,canvas) {transform:scaleX(-1)}
       .live-review .live-empty {position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:10px;color:#b0c9bb;padding:30px;background:radial-gradient(circle,rgba(47,118,86,.12),transparent 65%)}
       .live-review .live-empty b {font-size:1.2rem;color:#f0fff7}
       .live-review .live-chip {position:absolute;top:17px;left:17px;padding:9px 13px;border:1px solid #396a54;background:#081a13e8;color:#67efb9;border-radius:10px;font-weight:700;font-size:.73rem;letter-spacing:.06em;backdrop-filter:blur(8px)}
@@ -284,9 +371,13 @@ export function LiveWorkoutPanel({onBack}: {onBack:()=>void}) {
       <button type="button" className="secondary" disabled={!running} onClick={reset}>Reset repetitions</button>
     </div>
     <p role="status" className="live-help">{status}</p>
+    {running && analysis && <p role="status" className="live-help">{postureGuidance(analysis)}</p>}
+    {running && Boolean(analysis?.form_observations?.length) &&
+      <p className="live-help">{analysis?.form_observations?.[0]}</p>}
     {error && <div role="alert" className="review-error">{error}</div>}
     <div className="live-camera">
-      <video ref={video} autoPlay playsInline muted aria-label="Webcam preview" />
+      <video ref={video} autoPlay playsInline muted aria-label="Webcam preview"
+        onResize={() => { clearTimeout(overlayTimer.current); clearOverlay(canvas.current); }} />
       <canvas ref={canvas} aria-hidden="true" />
       {!running && <div className="live-empty"><b>Ready when you are.</b><span>Start your camera to see the live skeleton and measurements.</span></div>}
       <span className="live-chip">{analysis?.angles.elbow_angle != null ? "● ELBOW TRACKED" :

@@ -72,6 +72,7 @@ from pose_adapter import (
     pose_data_to_landmarks,
 )
 from pushup_angle_demo import analyze_landmarks
+from pushup_tracking import PushupTracker
 from repetition_counter import RepetitionCounter
 
 # Print a short progress line after every this-many frames.
@@ -160,9 +161,13 @@ def _analyze_with_detector(frame, pose):
     to analyze_landmarks() (giving one would scale the pixels a second time).
     Returns (landmarks, (angles, analysis, notes)).
     """
-    _, pose_data = pose.detect_pose(frame, draw=False)
-    landmarks = pose_data_to_landmarks(pose_data)
+    landmarks = _detect_landmarks(frame, pose)
     return landmarks, analyze_landmarks(landmarks)
+
+
+def _detect_landmarks(frame, pose):
+    _, pose_data = pose.detect_pose(frame, draw=False)
+    return pose_data_to_landmarks(pose_data)
 
 
 def _analyze_with_mediapipe(frame, pose):
@@ -219,14 +224,17 @@ def analyze_frame(frame, frame_number, pose):
             "pose must have a detect_pose() method (Person 1's PoseDetector) "
             f"or a process() method (MediaPipe), but got {type(pose).__name__}.")
 
-    row = extract_features(
+    return _feature_row(angles, analysis, frame_number), bool(landmarks)
+
+
+def _feature_row(angles, analysis, frame_number):
+    return extract_features(
         elbow_angle=angles["elbow_angle"],
         hip_angle=angles["hip_angle"],
         shoulder_angle=angles["shoulder_angle"],
         analysis=analysis,
         frame_number=frame_number,
     )
-    return row, bool(landmarks)
 
 
 # ===========================================================================
@@ -317,9 +325,11 @@ def analyze_recorded(video_path, options, progress):
     from feedback_report import build_feedback_from_rows
 
     started = monotonic()
-    summary, rows = _collect_frames(video_path, options=options, callback=progress)
+    completed, form_rows = [], []
+    summary, rows = _collect_frames(
+        video_path, options=options, callback=progress, completed=completed, form_rows=form_rows)
     try:
-        feedback = build_feedback_from_rows(rows)
+        feedback = build_feedback_from_rows(rows, completed=completed, form_rows=form_rows)
     except Exception:
         logger.exception("Optional form feedback was unavailable")
         feedback = None
@@ -327,27 +337,33 @@ def analyze_recorded(video_path, options, progress):
     return summary, feedback
 
 
-def _collect_frames(video_path, *, progress_every=0, options=None, callback=None):
+def _collect_frames(video_path, *, progress_every=0, options=None, callback=None,
+                    completed=None, form_rows=None):
     started = monotonic()
     deadline = started + options.timeout_seconds if options else math.inf
     cancelled = options.cancelled if options else None
     if cancelled and cancelled():
         raise VideoCancelled()
+    tracker = PushupTracker() if completed is not None else None
+    counter = tracker.counter if tracker else RepetitionCounter()
     capture = open_video(video_path)
     detector = None
     rows = []
     frames_with_person = 0
-    counter = RepetitionCounter()
     decoded = 0
+    frame_size = None
     decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
         total_frames = get_total_frames(capture)
         if options and total_frames and total_frames > options.max_frames:
             raise VideoSizeLimit("Video has too many frames.")
         spacing = 1.
-        if options and options.target_fps:
+        source_fps = 30.
+        if options:
             source_fps = capture.get(cv2.CAP_PROP_FPS)
-            if math.isfinite(source_fps) and source_fps > options.target_fps:
+            if not math.isfinite(source_fps) or source_fps <= 0:
+                source_fps = 30.
+            if options.target_fps and source_fps > options.target_fps:
                 spacing = source_fps / options.target_fps
 
         init_start = perf_counter()
@@ -385,11 +401,26 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                     frame = _resize_frame(frame, options.max_edge)
                     resize_seconds += perf_counter() - mark
                 mark = perf_counter()
-                row, person_found = analyze_frame(frame, frame_number, detector)
+                if tracker is None:
+                    row, person_found = analyze_frame(frame, frame_number, detector)
+                    counter.update(row["rule_movement_phase"])
+                else:
+                    size = frame.shape[:2]
+                    if frame_size is not None and frame_size != size:
+                        tracker.interrupt()
+                    frame_size = size
+                    landmarks = _detect_landmarks(frame, detector)
+                    angles, form, posture, _, segment = tracker.update(
+                        landmarks, frame_number / source_fps, len(rows), (size[1], size[0]))
+                    row = _feature_row(angles, form, frame_number)
+                    person_found = bool(landmarks)
+                    if posture in ("valid", "valid_with_observations"):
+                        form_rows.append(row)
+                    if segment is not None:
+                        completed.append(segment)
                 analysis_seconds += perf_counter() - mark
                 rows.append(row)
                 frames_with_person += person_found
-                counter.update(row["rule_movement_phase"])
 
             if callback and (decoded == 1 or decoded % 10 == 0):
                 callback(decoded, total_frames)

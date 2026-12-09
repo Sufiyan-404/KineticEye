@@ -42,7 +42,7 @@ FastAPI serves the HTTP endpoints and the WebSocket. Use `/docs` for the generat
 }
 ```
 
-Values are illustrative. `frames_processed` counts analyzed frames, while progress reports decoded frames. Full-frame mode analyzes every decoded frame. When the FPS cap is enabled, source frame indexes in feedback still refer to the original video. A counted rep crosses the provisional 155° top and 110° bottom thresholds. The 90° depth feedback rule measures a separate form target. Optional fields are omitted if form feedback is unavailable.
+Values are illustrative. `frames_processed` counts analyzed frames, while progress reports decoded frames. Full-frame mode analyzes every decoded frame. When the FPS cap is enabled, source frame indexes in feedback still refer to the original video. A counted rep requires side-view push-up posture, wrist-relative shoulder descent and return, and the provisional 155° top and 110° bottom thresholds with dwell. The 90° depth feedback rule measures a separate form target. Optional fields are omitted if form feedback is unavailable.
 
 Progress and coaching tokens are scoped to the serving process. Use a fresh analysis ID for each POST. While that ID is active, a matching duplicate returns 409 and a competing video analysis returns 503. The snapshot disappears on completion or failure, so the POST response is authoritative. A coaching token expires after 15 minutes and can be evicted earlier by the 64-entry cache or a server restart. In a hosted configuration, one provider selection per workout is attempted, with one bounded retry on a pre-response connection error or HTTP 429. Other experience selections can still receive built-in cues.
 
@@ -52,6 +52,8 @@ Error body format is `{"error":{"code":"...","message":"..."}}`. Common response
 
 - Server `ready` includes `repetitions: 0`. The client sends JPEGs under 2 MiB and at most 1280×720.
 - Server `analysis` includes `repetitions`, `phase`, three nullable angles, `width`, `height`, `detected` and visible pixel `landmarks`.
+- An optional client `{"type":"frame","id":1}` message immediately before a JPEG associates that positive safe-integer ID with the next frame. Its analysis or frame error echoes `frame_id`. Existing JPEG-only clients can continue to omit metadata.
+- `posture_status` is one of `valid`, `valid_with_observations`, `incorrect_posture`, `insufficient_tracking` or `ambiguous`. `readiness` explains whether the counter is `positioning`, `ready`, `active`, `paused` or `tracking_lost`. `form_observations` supplies rule-based guidance for valid posture with a form deviation. `phase` reports the raw elbow-angle phase.
 - Client `{"type":"reset"}` clears the counter and the server replies with `{"type":"reset","repetitions":0}`.
 - Errors arrive as `{"type":"error","message":"..."}`. A busy server can close with code 1013. Each connection has a fresh counter.
-- For a new rep, the same usable arm chain must supply top, bottom and top. Switching the measured side or a tracking gap over 1.5 seconds clears the incomplete cycle. Connection idle timeout is 30 seconds.
+- Invalid posture, unavailable required joints, a side switch, a discontinuity in tracked geometry, or a gap over 1.5 seconds clears the incomplete cycle and preserves completed reps. Connection idle timeout is 30 seconds.

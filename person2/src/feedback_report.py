@@ -54,11 +54,22 @@ def build_feedback_report(csv_path: str):
     return build_feedback_from_rows(rows)
 
 
-def build_feedback_from_rows(rows):
+def build_feedback_from_rows(rows, *, completed=None, form_rows=None):
     """Build the same report directly from analyzed feature rows."""
     if not rows:
         return None
 
+    if completed is None:
+        completed = _segments_from_legacy_phases(rows)
+        calibration_note = "Rule-based prototype; only the left-side landmark stream is used."
+        no_reps = "No complete TOP → BOTTOM → TOP cycle was found using current prototype thresholds."
+    else:
+        calibration_note = "Rule-based prototype using the tracked left or right landmark stream."
+        no_reps = "No eligible, completed push-up was found using current prototype thresholds."
+    return _report(rows, completed, calibration_note, no_reps, form_rows)
+
+
+def _segments_from_legacy_phases(rows):
     completed = []
     counter = RepetitionCounter()
     start = 0
@@ -69,8 +80,15 @@ def build_feedback_from_rows(rows):
         if counter.update(phase):
             completed.append((start, i))
             start = i
+    return completed
 
-    all_obs, all_rec, session_signals = _quality_report(rows)
+
+def _report(rows, completed, calibration_note, no_reps, form_rows):
+    if form_rows is not None and not form_rows:
+        all_obs = ["No frames had reliable side-view push-up posture for form assessment."]
+        all_rec, session_signals = [], []
+    else:
+        all_obs, all_rec, session_signals = _quality_report(rows if form_rows is None else form_rows)
     rep_signals = {"hip_angle": 0, "shoulder_angle": 0, "depth": 0}
     reps = []
     for number, (start, end) in enumerate(completed, 1):
@@ -99,7 +117,7 @@ def build_feedback_from_rows(rows):
                      'minimum_elbow_angle':round(minimum,2) if minimum is not None else None,
                      'depth_status':depth,'observations':observations})
     if not reps:
-        all_obs.insert(0, 'No complete TOP → BOTTOM → TOP cycle was found using current prototype thresholds.')
+        all_obs.insert(0, no_reps)
     return {'summary':all_obs, 'recommendations':all_rec,'repetitions':reps,
             'coaching_signals': {'session': session_signals, 'reps': rep_signals},
-            'calibration_note':'Rule-based prototype; only the left-side landmark stream is used. Findings are not validated fitness or medical judgments.'}
+            'calibration_note': f'{calibration_note} Findings are not validated fitness or medical judgments.'}

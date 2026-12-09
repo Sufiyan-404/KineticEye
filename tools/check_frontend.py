@@ -63,23 +63,35 @@ def main():
 
         def ws(connection):
             frame_count = 0
+            frame_id = None
             connection.send(json.dumps({"type": "ready", "repetitions": 0}))
 
             def receive(message):
-                nonlocal frame_count
+                nonlocal frame_count, frame_id
                 if isinstance(message, str):
-                    assert json.loads(message)["type"] == "reset"
+                    command = json.loads(message)
+                    if command["type"] == "frame":
+                        assert frame_id is None
+                        frame_id = command["id"]
+                        return
+                    assert command["type"] == "reset"
                     frame_count = 0
+                    frame_id = None
                     connection.send(json.dumps({"type": "reset", "repetitions": 0}))
                     return
                 assert message.startswith(b"\xff\xd8")
                 frame_count += 1
-                connection.send(json.dumps({
+                result = {
                     "type": "analysis", "width": 640, "height": 480, "detected": True,
                     "repetitions": int(frame_count >= 8), "phase": "TOP",
                     "angles": {"elbow_angle": 165, "shoulder_angle": 24, "hip_angle": 170},
                     "landmarks": {"right_shoulder": {"x": 20, "y": 20}},
-                }))
+                }
+                if frame_id is not None:
+                    connection.send(json.dumps({**result, "frame_id": frame_id - 1, "repetitions": 99}))
+                    result["frame_id"] = frame_id
+                frame_id = None
+                connection.send(json.dumps(result))
 
             connection.on_message(receive)
 
