@@ -62,3 +62,9 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 - Client `{"type":"finish"}` requests the final telemetry snapshot. The server completes any earlier queued frame, sends `{"type":"finished","workout":{…}}`, and closes the socket. This does not send another JPEG or run inference. A session without analyzed frames returns a null analyzed duration.
 - Errors arrive as `{"type":"error","message":"..."}`. A busy server can close with code 1013. Each connection has a fresh counter.
 - Invalid posture, unavailable required joints, a side switch, a discontinuity in tracked geometry, or a gap over 1.5 seconds clears the incomplete cycle and preserves completed reps. Connection idle timeout is 30 seconds.
+
+## The Eye
+
+- `GET /eye/status` returns `hostedAvailable` without configuration details or secrets.
+- `POST /eye/coach` accepts `mode` (`report` or `chat`), an exercise, a bounded optional telemetry v1 context, and optional `hostedConsent` (default false). Chat requires a question and accepts up to two preceding questions. Reports do not accept questions. Unrecognized request fields return 422. Bodies over 24,000 bytes return 413.
+- Responses contain a summary, positives, observations, recommendations, optional next focus and comparison, measurement limitations, and vetted references. `source` is `rule_based` or `hosted_ai`. The latter indicates model-selected cues. The app renders measured facts in either case. [Configuration, limits, and validation](THE_EYE.md)

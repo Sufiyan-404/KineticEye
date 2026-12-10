@@ -90,20 +90,24 @@ export function buildWorkoutReport(record: WorkoutRecord) {
   return {id, source, status, completedAt, scoringVersion, telemetry, recommendations: [...new Set(recommendations)]};
 }
 
-export function buildEyeContext(current: WorkoutRecord, history: WorkoutRecord[], preferences?: {
-  goals?: readonly string[];
-  experience?: "beginner" | "regular";
-}) {
-  const workout = current.telemetry;
+export function recentEyeWorkouts(current: WorkoutRecord, history: WorkoutRecord[]) {
   const seen = new Set([current.id]);
-  const recent = history.filter(record => record.status === "completed" &&
-    record.telemetry.exercise === workout.exercise && record.completedAt <= current.completedAt)
+  return history.filter(record => record.status === "completed" &&
+    record.telemetry.exercise === current.telemetry.exercise && record.completedAt <= current.completedAt)
     .sort((a, b) => b.completedAt - a.completedAt)
     .filter(record => {
       if (seen.has(record.id)) return false;
       seen.add(record.id);
       return true;
     }).slice(0, 5);
+}
+
+export function buildEyeContext(current: WorkoutRecord, history: WorkoutRecord[], preferences?: {
+  goals?: readonly string[];
+  experience?: "beginner" | "regular";
+}) {
+  const workout = current.telemetry;
+  const recent = recentEyeWorkouts(current, history);
   const comparable = current.status === "completed" ? recent.find(record =>
     record.source === current.source && record.telemetry.pose_engine === workout.pose_engine &&
     record.telemetry.pose_device === workout.pose_device) : undefined;

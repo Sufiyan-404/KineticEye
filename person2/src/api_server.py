@@ -598,6 +598,9 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
     from coaching import CoachingService, router as coaching_router
     app.state.coaching = CoachingService.from_environment()
     app.include_router(coaching_router)
+    from the_eye import EyeService, router as eye_router
+    app.state.eye = EyeService.from_environment()
+    app.include_router(eye_router)
 
     # Additive live webcam endpoint. Existing recorded-video routes are unchanged.
     from live_ws import router as live_router

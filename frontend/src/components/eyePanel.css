@@ -1,0 +1,39 @@
+.eye-coach .eye-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .85rem;
+  align-items: end;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.eye-coach label { display: grid; gap: .35rem; }
+.eye-coach select, .eye-coach textarea {
+  max-width: 100%;
+  padding: .5rem;
+  color-scheme: dark;
+  color: var(--text, #e5f7ed);
+  background: #10231c;
+  border: 1px solid #36584c;
+  border-radius: .4rem;
+}
+.eye-coach select { width: min(100%, 370px); }
+.eye-coach p, .eye-coach h3, .eye-coach h4 { margin-block: .65rem; }
+.eye-coach .eye-controls p, .eye-coach .eye-controls small { flex-basis: 100%; margin: 0; }
+.eye-coach .eye-consent { display: flex; align-items: start; gap: .55rem; }
+.eye-coach .eye-chat-heading, .eye-coach .eye-example-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: .65rem;
+}
+.eye-coach .eye-example-questions { justify-content: flex-start; }
+.eye-coach .eye-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.eye-coach .eye-answer { border-top: 1px solid var(--line); margin: .8rem 0; padding: .65rem 0; overflow-wrap: anywhere; }
+.eye-coach .eye-answer ul { padding-inline-start: 1.1rem; }
+.eye-coach .eye-answer a { color: var(--accent); text-decoration: underline; }
+.eye-coach .eye-source { color: var(--accent); }
+.eye-coach form button, .eye-coach summary + button { margin-top: .55rem; }

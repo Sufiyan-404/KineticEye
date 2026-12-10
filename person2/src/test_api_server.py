@@ -865,7 +865,11 @@ def test_http_the_allowed_origins_follow_the_settings():
 def test_http_the_api_description_lists_the_public_endpoints():
     client, _ = make_client()
     description = client.get("/openapi.json").json()
-    assert set(description["paths"]) == {"/health", "/analyze-video", "/analysis-progress/{analysis_id}", "/coaching"}
+    assert set(description["paths"]) == {
+        "/health", "/analyze-video", "/analysis-progress/{analysis_id}", "/coaching", "/eye/status", "/eye/coach",
+    }
+    assert "get" in description["paths"]["/eye/status"]
+    assert "post" in description["paths"]["/eye/coach"]
     upload_body = description["paths"]["/analyze-video"]["post"]["requestBody"]
     assert "multipart/form-data" in upload_body["content"]
     assert client.get("/docs").status_code == 200
