@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { analyzeVideo, type AnalysisResult, type Exercise } from "../lib/analysisApi";
 
 import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
+import { newWorkoutSession, type SaveWorkout, type WorkoutSession } from "../lib/workoutHistory";
+import { WorkoutSaveStatus } from "./WorkoutSaveStatus";
+import { useWorkoutSave } from "./useWorkoutHistory";
 import { WorkoutMetrics } from "./WorkoutMetrics";
 
 type FormFeedback = NonNullable<AnalysisResult["form_feedback"]>;
@@ -172,8 +175,8 @@ function ResultFeedback({ feedback }: { feedback: FormFeedback }) {
   );
 }
 
-export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
-  onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
+export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }: {
+  saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
   const [file, setFile] = useState<File | null>(null);
@@ -181,24 +184,41 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState("");
+  const saving = useWorkoutSave(saveWorkout);
+  const session = useRef<WorkoutSession | null>(null);
+  const [unsaved, setUnsaved] = useState("");
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => {
     const controller = abort.current;
     abort.current = null;
+    session.current?.end("cancelled");
     controller?.abort();
   }, []);
 
   const upload = async () => {
     if (!file || abort.current) return;
     setError(""); setResult(null); setLoading(true);
+    setUnsaved("");
+    saving.clear();
     setProgress("Preparing upload…");
     const controller = new AbortController();
     abort.current = controller;
+    const attempt = newWorkoutSession(exercise, "recorded");
+    session.current = attempt;
+    attempt.start();
     try {
       const completed = await analyzeVideo(file, controller.signal, setProgress, exercise);
-      if (!controller.signal.aborted) setResult(completed);
+      if (abort.current !== controller || controller.signal.aborted) return;
+      setResult(completed);
+      const record = attempt.finishUpload(completed, controller.signal);
+      if (record) void saving.submit(record);
+      else setUnsaved("This result did not include compatible workout telemetry. Session unsaved.");
     } catch (e) {
-      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Analysis failed");
+      attempt.end(controller.signal.aborted ? "cancelled" : "failed");
+      if (abort.current === controller) {
+        if (controller.signal.aborted) setUnsaved("Upload cancelled. Session unsaved.");
+        else setError(e instanceof Error ? e.message : "Analysis failed");
+      }
     } finally {
       if (abort.current === controller) {
         abort.current = null;
@@ -208,7 +228,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
   };
 
   const choose = (f?: File) => {
-    setResult(null); setError("");
+    setResult(null); setError(""); setUnsaved(""); saving.clear();
     if (!f) { setFile(null); return; }
     if (!f.name.toLowerCase().endsWith(".mp4")) { setError("Please select an MP4 recording."); setFile(null); return; }
     if (f.size > 100 * 1024 * 1024) { setError("The video must be no more than 100 MB."); setFile(null); return; }
@@ -245,6 +265,8 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
       </div>
       {loading && <div role="status" className="review-notice">{progress}</div>}
       {error && <div role="alert" className="review-error">{error}</div>}
+      {unsaved && <p role="status" className="review-notice">{unsaved}</p>}
+      <WorkoutSaveStatus status={saving.status} retry={saving.retry} />
       {result && (
         <div className="review-results" aria-live="polite">
           <h2>Workout analysis</h2>
@@ -265,7 +287,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise }: {
           )}
           {exercise === "pushup" && result.coaching_token && <CoachingPanel key={result.coaching_token} token={result.coaching_token}
             hosted={result.hosted_coaching_enabled === true} />}
-          <button className="review-secondary" onClick={() => { setFile(null); setResult(null); }}>Analyze another video</button>
+          <button className="review-secondary" onClick={() => choose(undefined)}>Analyze another video</button>
         </div>
       )}
       <p className="review-disclaimer">Prototype feedback is based on joint-angle rules, not a medically validated assessment. This is recorded-video analysis, not live camera tracking.</p>

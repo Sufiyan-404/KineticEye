@@ -1,3 +1,6 @@
+import { DashboardHistory, WorkoutPerformance } from "./components/WorkoutHistory";
+import { useWorkoutHistory } from "./components/useWorkoutHistory";
+import { demoProfileKey, isWorkoutProfile } from "./lib/workoutHistory";
 import type { Exercise } from "./lib/analysisApi";
 import { VideoAnalysisPanel } from "./components/VideoAnalysisPanel";
 import { LiveWorkoutPanel } from "./components/LiveWorkoutPanel";
@@ -1503,9 +1506,36 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
 }
 
 
-function Auth({ navigate }: { navigate: (screen: Screen) => void }) {
+function Auth({ navigate, onLocalProfile }: {
+  navigate: (screen: Screen) => void; onLocalProfile: (profile: string) => void;
+}) {
   const [create, setCreate] = useState(true);
-  return <main className="auth-page portal-arrival"><div className="auth-brand"><Logo onClick={() => navigate("landing")} /><div><Mark /><p>Precision begins<br />with a single frame.</p></div><small>Camera access is only requested when you begin a workout.</small></div><section className="auth-panel"><button className="close" onClick={() => navigate("landing")} aria-label="Close">×</button><p className="section-index">{create ? "CREATE YOUR PROFILE" : "WELCOME BACK"}</p><CinematicText as="h2" text={create ? "Begin your journey." : "Continue your practice."} /><p>{create ? "A few details now will help shape your training experience." : "Sign in to view your sessions and continue training."}</p><form onSubmit={(e) => { e.preventDefault(); navigate(create ? "profile" : "dashboard"); }}><label>Email address<input required type="email" placeholder="you@example.com" /></label><label>Password<input required type="password" minLength={8} placeholder="8+ characters" /></label>{create && <label className="check-field"><input type="checkbox" required /><span>I agree to the Terms and Privacy Policy.</span></label>}<Button type="submit" icon="arrow">{create ? "Create account" : "Sign in"}</Button></form><p className="prototype-note">Prototype flow — no account or profile data is sent to a backend.</p><p className="auth-switch">{create ? "Already have an account?" : "New to KineticEye?"} <button onClick={() => setCreate(!create)}>{create ? "Sign in" : "Create account"}</button></p></section></main>;
+  const [profileError, setProfileError] = useState("");
+  const [opening, setOpening] = useState(false);
+  const current = useRef(true);
+  useEffect(() => {
+    current.current = true;
+    return () => { current.current = false; };
+  }, []);
+  return <main className="auth-page portal-arrival"><div className="auth-brand"><Logo onClick={() => navigate("landing")} /><div><Mark /><p>Precision begins<br />with a single frame.</p></div><small>Camera access is only requested when you begin a workout.</small></div><section className="auth-panel"><button className="close" onClick={() => navigate("landing")} aria-label="Close">×</button><p className="section-index">{create ? "CREATE YOUR PROFILE" : "WELCOME BACK"}</p><CinematicText as="h2" text={create ? "Begin your journey." : "Continue your practice."} /><p>{create ? "A few details now will help shape your training experience." : "Sign in to view your sessions and continue training."}</p><form onSubmit={async (e) => {
+    e.preventDefault();
+    if (opening) return;
+    setOpening(true);
+    setProfileError("");
+    try {
+      const email = new FormData(e.currentTarget).get("email");
+      if (typeof email !== "string" || !email.trim()) throw new Error("Missing email");
+      const key = await demoProfileKey(email);
+      if (!current.current) return;
+      onLocalProfile(key);
+      navigate(create ? "profile" : "dashboard");
+    } catch {
+      if (current.current) {
+        setProfileError("Local demo profiles require a secure browser context.");
+        setOpening(false);
+      }
+    }
+  }}><label>Email address<input required name="email" type="email" placeholder="you@example.com" /></label><label>Demo password<input required type="password" autoComplete="off" minLength={8} placeholder="Use any 8 characters" /></label>{create && <label className="check-field"><input type="checkbox" required /><span>I agree to the Terms and Privacy Policy.</span></label>}<Button type="submit" icon="arrow">{create ? "Create account" : "Sign in"}</Button></form>{profileError && <p role="alert">{profileError}</p>}<p className="prototype-note">Demo only. Your email selects a local history. The password is unverified and should be a placeholder. This does not create a secure account.</p><p className="auth-switch">{create ? "Already have an account?" : "New to KineticEye?"} <button onClick={() => setCreate(!create)}>{create ? "Sign in" : "Create account"}</button></p></section></main>;
 }
 
 type HeightUnit = "cm" | "m" | "ft";
@@ -1583,16 +1613,14 @@ function Onboarding({ navigate }: { navigate: (screen: Screen) => void }) {
 
 const navItems: [Screen, IconName, string][] = [["dashboard", "home", "Overview"], ["recorded", "chart", "Analyze video"], ["live", "play", "Live workout"], ["analytics", "chart", "My performance"], ["library", "grid", "Exercises"], ["eye", "eye", "The Eye"]];
 
-function AppShell({ screen, navigate, children }: { screen: Screen; navigate: (s: Screen) => void; children: React.ReactNode }) {
-  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav>{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>AM</span><div><b>Alex Morgan</b><small>Starter plan</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
+function AppShell({ screen, navigate, children, guest }: {
+  screen: Screen; navigate: (s: Screen) => void; children: React.ReactNode; guest: boolean;
+}) {
+  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav>{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>{guest ? "GU" : "DP"}</span><div><b>{guest ? "Guest" : "Demo profile"}</b><small>Local workout history</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
 }
 
-function Dashboard({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="dashboard"><header className="app-title"><div><p className="dashboard-date">{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()}</p><h1 className="dashboard-welcome">Your next move <em>starts here.</em></h1><span className="dashboard-intro">Track your movement. Improve with every session.</span></div><button className="icon-btn" onClick={() => navigate("settings")}><Icon name="user" /></button></header><section className="today-session"><div className="today-copy"><p className="section-index">TODAY'S FOCUS</p><h2>Push-up<br /><span>Foundations</span></h2><p>A focused session to build consistency and refine your movement pattern.</p><div className="session-facts"><span><Icon name="clock" /> 15 min</span><span><Icon name="spark" /> Form focus</span></div><Button onClick={() => navigate("recorded")} icon="arrow">Analyze recorded video</Button> <Button variant="secondary" onClick={() => navigate("live")} icon="play">Start live workout</Button></div><div className="today-image"><img src={PHOTO} alt="Push-up training session" /><div className="target"><Mark small /><span>PRIMARY<br /><b>UPPER BODY</b></span></div></div></section><section className="dashboard-grid"><div className="week-card"><div className="card-head"><div><p className="section-index">SAMPLE WEEKLY ACTIVITY</p><h3>This week</h3></div><b>3 <small>/ 4 sessions</small></b></div><div className="week-days">{["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <div key={`${d}${i}`}><i className={i < 3 ? "done" : i === 3 ? "today" : ""}>{i < 3 && <Icon name="check" size={14} />}</i><span>{d}</span></div>)}</div><div className="progress-bar"><i /></div><p>One more session completes your weekly goal.</p></div><div className="recent-card"><div className="card-head"><div><p className="section-index">SAMPLE RECENT ACTIVITY</p><h3>Last session</h3></div><button onClick={() => navigate("analytics")}>View all <Icon name="arrow" size={16} /></button></div><div className="recent-row"><div className="mini-thumb"><img src={PHOTO} alt="" /></div><div><b>Push-up</b><span>Yesterday · 12:42</span></div><strong>24 <small>reps</small></strong></div></div></section></div>;
-}
-
-function Analytics({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="analytics"><header className="app-title"><div><p>MY PERFORMANCE</p><h1>Your movement, over time.</h1><span>Example analytics using sample workouts. Measured workout history is not stored yet.</span></div><select><option>Last 30 days</option><option>Last 7 days</option></select></header><div className="stat-row"><article><p>SESSIONS</p><strong>12</strong><span>+3 this month</span></article><article><p>TOTAL REPS</p><strong>284</strong><span>Across recorded sessions</span></article><article><p>ACTIVE TIME</p><strong>3.4h</strong><span>+18% from last month</span></article></div><section className="chart-card"><div className="card-head"><div><p className="section-index">TRAINING VOLUME</p><h3>Weekly repetitions</h3></div><select><option>All exercises</option><option>Push-up</option></select></div><div className="chart"><div className="axis"><span>80</span><span>60</span><span>40</span><span>20</span><span>0</span></div><div className="bars">{[38, 54, 45, 72, 62, 84, 69].map((v, i) => <div key={i}><i style={{ height: `${v}%` }}><b>{v}</b></i><span>W{i + 1}</span></div>)}</div></div><p className="chart-note"><Icon name="spark" /> Your weekly volume has increased steadily across the last four recorded weeks.</p></section><section className="history"><div className="card-head"><div><p className="section-index">SESSION HISTORY</p><h3>Recent workouts</h3></div></div>{[["Push-up", "May 18", "24 reps", "12:42"], ["Push-up", "May 15", "21 reps", "11:08"], ["Push-up", "May 12", "18 reps", "09:54"]].map((r) => <button key={r[1]} onClick={() => navigate("summary")}><span className="history-icon"><Icon name="check" /></span><span><b>{r[0]}</b><small>{r[1]}</small></span><strong>{r[2]}</strong><em>{r[3]}</em><Icon name="chevron" /></button>)}</section></div>;
+function Dashboard({ navigate, history }: { navigate: (s: Screen) => void; history: ReturnType<typeof useWorkoutHistory> }) {
+  return <div className="dashboard"><header className="app-title"><div><p className="dashboard-date">{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()}</p><h1 className="dashboard-welcome">Your next move <em>starts here.</em></h1><span className="dashboard-intro">Track your movement. Improve with every session.</span></div><button className="icon-btn" onClick={() => navigate("settings")}><Icon name="user" /></button></header><section className="today-session"><div className="today-copy"><p className="section-index">TODAY'S FOCUS</p><h2>Push-up<br /><span>Foundations</span></h2><p>A focused session to build consistency and refine your movement pattern.</p><div className="session-facts"><span><Icon name="clock" /> 15 min</span><span><Icon name="spark" /> Form focus</span></div><Button onClick={() => navigate("recorded")} icon="arrow">Analyze recorded video</Button> <Button variant="secondary" onClick={() => navigate("live")} icon="play">Start live workout</Button></div><div className="today-image"><img src={PHOTO} alt="Push-up training session" /><div className="target"><Mark small /><span>PRIMARY<br /><b>UPPER BODY</b></span></div></div></section><DashboardHistory history={history} onHistory={() => navigate("analytics")} /></div>;
 }
 
 /* KINETICEYE_EXERCISE_LIBRARY_V2: isolated data + working library interactions. */
@@ -1711,33 +1739,45 @@ function Eye({ navigate }: { navigate: (s: Screen) => void }) {
   return <div className="eye-page"><header className="app-title"><div><p>AI OVERVIEW · PREVIEW</p><h1>The Eye</h1><span>A clearer way to understand your movement records.</span></div><span className="planned-badge">PLANNED CAPABILITY</span></header><section className="eye-hero-card"><div className="eye-rings"><Mark /><span className="ring-label">READY / PREVIEW</span></div><div><p className="section-index">GOOD MORNING, ALEX</p><CinematicText as="h2" text="Your week is taking shape." /><p>Example insights from sample workouts. Measured telemetry is available in live and recorded analysis.</p><Button onClick={() => navigate("analytics")} icon="arrow">Review your records</Button></div></section><div className="eye-columns"><section><p className="section-index">EXAMPLE MEASUREMENTS</p><h3>What we can show now</h3><div className="insight-row"><Icon name="chart" /><p><b>Training frequency</b>3 recorded sessions this week, one away from your goal.</p></div><div className="insight-row"><Icon name="clock" /><p><b>Time in motion</b>34 minutes across your last three sessions.</p></div></section><section className="future-panel"><span><Icon name="spark" /> FUTURE INSIGHT</span><h3>Movement pattern explanations</h3><p>Planned features may help explain joint-angle trends, phase timing and changes across comparable sessions.</p><small>Not generated from your data in this prototype.</small></section></div></div>;
 }
 
-function Settings() {
-  return <div className="settings"><header className="app-title"><div><p>ACCOUNT</p><h1>Settings</h1><span>Manage your profile, accessibility and privacy.</span></div></header><section><div className="settings-nav"><button className="active">Profile</button><button>Preferences</button><button>Accessibility</button><button>Privacy & camera</button><button>Notifications</button></div><form><div className="avatar-row"><span>AM</span><div><b>Profile photo</b><small>Optional. JPG or PNG.</small></div><Button variant="secondary">Upload</Button></div><label>Full name<input defaultValue="Alex Morgan" /></label><label>Email address<input defaultValue="alex@example.com" /></label><div className="split-fields"><label>Height<input type="number" defaultValue="175" /><small>Centimetres</small></label><label>Weight<input type="number" defaultValue="70" /><small>Kilograms</small></label></div><div className="split-fields"><label>Experience<select><option>Getting started</option></select></label><label>Daily time<select><option>15–30 minutes</option></select></label></div><div className="setting-toggle"><div><b>Reduced motion</b><span>Minimize non-essential interface animation.</span></div><button aria-label="Toggle reduced motion"><i /></button></div><Button>Save changes</Button></form></section></div>;
+function Settings({ guest, onSwitch }: { guest: boolean; onSwitch: () => void }) {
+  return <div className="settings"><header className="app-title"><div><p>ACCOUNT</p><h1>Settings</h1><span>Manage your profile, accessibility and privacy.</span></div></header><p>Workout history stays in this browser.</p><Button variant="secondary" onClick={onSwitch}>{guest ? "Choose a demo profile" : "Leave demo profile"}</Button><section><div className="settings-nav"><button className="active">Profile</button><button>Preferences</button><button>Accessibility</button><button>Privacy & camera</button><button>Notifications</button></div><form><div className="avatar-row"><span>AM</span><div><b>Profile photo</b><small>Optional. JPG or PNG.</small></div><Button variant="secondary">Upload</Button></div><label>Full name<input defaultValue="Alex Morgan" /></label><label>Email address<input defaultValue="alex@example.com" /></label><div className="split-fields"><label>Height<input type="number" defaultValue="175" /><small>Centimetres</small></label><label>Weight<input type="number" defaultValue="70" /><small>Kilograms</small></label></div><div className="split-fields"><label>Experience<select><option>Getting started</option></select></label><label>Daily time<select><option>15–30 minutes</option></select></label></div><div className="setting-toggle"><div><b>Reduced motion</b><span>Minimize non-essential interface animation.</span></div><button aria-label="Toggle reduced motion"><i /></button></div><Button>Save changes</Button></form></section></div>;
 }
 
 export default function App() {
+  const [profile, setProfile] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem("kineticeye.demoProfile");
+      return isWorkoutProfile(saved) ? saved : "guest";
+    } catch { return "guest"; }
+  });
+  const selectProfile = (next: string) => {
+    try { sessionStorage.setItem("kineticeye.demoProfile", next); } catch { /* Memory-only selection. */ }
+    setProfile(next);
+  };
+  const history = useWorkoutHistory(profile);
+  const guest = profile === "guest";
   const [screen, setScreen] = useState<Screen>("landing");
   const [exercise, setExercise] = useState<Exercise>("pushup");
   const navigate = (next: Screen) => { setScreen(next); window.scrollTo({ top: 0, behavior: "smooth" }); };
   let content: React.ReactNode;
   if (screen === "landing") content = <Landing navigate={navigate} />;
-  else if (screen === "auth") content = <Auth navigate={navigate} />;
+  else if (screen === "auth") content = <Auth navigate={navigate} onLocalProfile={selectProfile} />;
   else if (screen === "profile") content = <ProfileSetup navigate={navigate} />;
   else if (screen === "onboarding") content = <Onboarding navigate={navigate} />;
   else if (screen === "prepare") content = <Prepare navigate={navigate} />;
   else if (screen === "workout") content = <Workout navigate={navigate} />;
   else if (screen === "summary") content = <Summary navigate={navigate} />;
-  else if (screen === "live") content = <AppShell screen={screen} navigate={navigate}><LiveWorkoutPanel key={exercise} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
-  else if (screen === "recorded") content = <AppShell screen={screen} navigate={navigate}><VideoAnalysisPanel key={exercise} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
+  else if (screen === "live") content = <AppShell screen={screen} navigate={navigate} guest={guest}><LiveWorkoutPanel key={profile + exercise} saveWorkout={history.save} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
+  else if (screen === "recorded") content = <AppShell screen={screen} navigate={navigate} guest={guest}><VideoAnalysisPanel key={profile + exercise} saveWorkout={history.save} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
   else {
   const views: Record<string, React.ReactNode> = {
-    dashboard: <Dashboard navigate={navigate} />,
-    analytics: <Analytics navigate={navigate} />,
+    dashboard: <Dashboard navigate={navigate} history={history} />,
+    analytics: <WorkoutPerformance key={profile} history={history} />,
     library: <Library openAnalysis={(next, movement) => { setExercise(movement); navigate(next); }} />,
     eye: <Eye navigate={navigate} />,
-    settings: <Settings />,
+    settings: <Settings guest={guest} onSwitch={() => { if (!guest) selectProfile("guest"); navigate(guest ? "auth" : "dashboard"); }} />,
   };
-    content = <AppShell screen={screen} navigate={navigate}>{views[screen]}</AppShell>;
+    content = <AppShell screen={screen} navigate={navigate} guest={guest}>{views[screen]}</AppShell>;
   }
   return <><KineticCursor />{content}</>;
 }

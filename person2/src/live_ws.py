@@ -136,6 +136,9 @@ async def live(websocket: WebSocket):
                     frame_id = None
                     session.reset()
                     await websocket.send_json({'type':'reset','repetitions':0})
+                elif command.get('type') == 'finish':
+                    await websocket.send_json({'type': 'finished', 'workout': session.tracker.snapshot()})
+                    break
     except (WebSocketDisconnect, TimeoutError):
         pass
     except Exception:

@@ -105,3 +105,25 @@ def test_frame_ids_are_optional_and_stay_associated_across_reset(monkeypatch):
             assert ws.receive_json() == {"type": "reset", "repetitions": 0}
             ws.send_bytes(FRAME)
             assert "frame_id" not in ws.receive_json()
+
+
+def test_finish_includes_frames_since_last_periodic_snapshot(monkeypatch):
+    detector = Detector()
+    clock = [1.0]
+    monkeypatch.setattr(live_ws, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
+    with TestClient(create_app()) as client:
+        with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_bytes(FRAME)
+            first = ws.receive_json()["workout"]
+            assert first["tracking"]["frames"] == 1
+            clock[0] += 0.25
+            ws.send_bytes(FRAME)
+            assert "workout" not in ws.receive_json()
+            ws.send_json({"type": "finish"})
+            reply = ws.receive_json()
+            assert reply["type"] == "finished"
+            assert reply["workout"]["tracking"]["frames"] == 2
+            assert reply["workout"]["session_duration_seconds"] == 0.25
+            assert reply["workout"]["completed_repetitions"] == 0

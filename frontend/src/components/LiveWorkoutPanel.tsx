@@ -9,6 +9,9 @@ import { clearOverlay, drawOverlay, type OverlayPose } from "../lib/liveOverlay"
 import { cameraGuidance, guidanceText, StableSignal, strongestCorrection, type Guidance } from "../lib/liveGuidance";
 import { WorkoutVoice } from "../lib/liveSpeech";
 import { useLiveVoice } from "./useLiveVoice";
+import { newWorkoutSession, type SaveWorkout, type WorkoutSession } from "../lib/workoutHistory";
+import { WorkoutSaveStatus } from "./WorkoutSaveStatus";
+import { useWorkoutSave } from "./useWorkoutHistory";
 
 type Analysis = OverlayPose & {
   type: "analysis";
@@ -32,11 +35,17 @@ const READOUT_INTERVAL_MS = 250;
 
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
-export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
-  onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
+export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
+  saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
   const [workout, setWorkout] = useState<WorkoutTelemetry | null>(null);
+  const session = useRef<WorkoutSession | null>(null);
+  const latestTelemetry = useRef<WorkoutTelemetry | null>(null);
+  const [partial, setPartial] = useState<{session: WorkoutSession; telemetry: WorkoutTelemetry; endedAt: number} | null>(null);
+  const [finished, setFinished] = useState(false);
+  const [unsaved, setUnsaved] = useState("");
+  const saving = useWorkoutSave(saveWorkout);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const capture = useRef<HTMLCanvasElement>(null);
@@ -49,22 +58,35 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
   const active = useRef<symbol | null>(null);
   const ready = useRef(false);
   const resetPending = useRef(false);
+  const finishPending = useRef(false);
+  const finishTimer = useRef<number | undefined>(undefined);
+  const [finishing, setFinishing] = useState(false);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("Not connected");
   const [error, setError] = useState("");
   const [analysis, setAnalysis] = useState<Readout | null>(null);
   const [mirrored, setMirrored] = useState(false);
   const mirror = useRef(false);
-  const latestCount = useRef<number | null>(null);
   const voice = useLiveVoice();
   const voiceQueue = voice.queue;
 
-  const stop = useCallback(() => {
+  const stop = useCallback((reason: "cancelled" | "failed" = "cancelled") => {
+    const previous = session.current;
+    const telemetry = latestTelemetry.current;
+    previous?.end(reason);
+    if (reason === "failed" && previous && telemetry?.session_duration_seconds != null) {
+      setPartial({session: previous, telemetry, endedAt: Date.now()});
+    }
+    session.current = null;
+    latestTelemetry.current = null;
     voiceQueue.clear();
     active.current = null;
     ready.current = false;
     pending.current = null;
     resetPending.current = false;
+    finishPending.current = false;
+    clearTimeout(finishTimer.current);
+    setFinishing(false);
     setRunning(false);
     if (interval.current != null) clearInterval(interval.current);
     interval.current = null;
@@ -88,16 +110,39 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
   useEffect(() => () => stop(), [stop]);
 
   const finish = () => {
-    const count = latestCount.current;
-    stop();
-    if (count != null) voiceQueue.offer({key: "finish", kind: "finish",
-      text: `Session complete. ${count} ${count === 1 ? "repetition" : "repetitions"}.`});
+    const ws = socket.current;
+    if (finishPending.current) return;
+    if (!ready.current || resetPending.current || ws?.readyState !== WebSocket.OPEN) {
+      stop();
+      setUnsaved("Session ended without saved workout telemetry.");
+      return;
+    }
+    finishPending.current = true;
+    setFinishing(true);
+    setStatus("Finalizing workout…");
+    clearTimeout(captureTimer.current);
+    clearTimeout(overlayTimer.current);
+    clearOverlay(canvas.current);
+    voiceQueue.clear();
+    stream.current?.getTracks().forEach(track => track.stop());
+    stream.current = null;
+    if (video.current) video.current.srcObject = null;
+    const failed = () => {
+      stop("failed");
+      setError("Could not finalize the workout with the pose server.");
+    };
+    finishTimer.current = window.setTimeout(failed, REPLY_TIMEOUT_MS);
+    try { ws.send(JSON.stringify({type: "finish"})); }
+    catch { failed(); }
   };
 
   const start = async () => {
     if (active.current) return;
     voiceQueue.clear();
-    latestCount.current = null;
+    setPartial(null);
+    setFinished(false);
+    setUnsaved("");
+    saving.clear();
     setError("");
     setAnalysis(null);
     setWorkout(null);
@@ -105,6 +150,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
       setError("Camera access requires localhost or HTTPS and a supported browser.");
       return;
     }
+    session.current = newWorkoutSession(exercise, "live");
     const attempt = Symbol();
     const startedAt = performance.now();
     let sent: {id: number; at: number; width: number; height: number} | null = null;
@@ -151,7 +197,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
 
       const captureFrame = () => {
         if (active.current !== attempt || !ready.current || pending.current != null ||
-            resetPending.current || ws.readyState !== WebSocket.OPEN) return;
+            resetPending.current || finishPending.current || ws.readyState !== WebSocket.OPEN) return;
         const source = video.current;
         const frame = capture.current;
         if (!source || !frame || !source.videoWidth || !source.videoHeight) {
@@ -176,7 +222,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
         previousCapture = frameStarted;
         pending.current = frameStarted;
         frame.toBlob(blob => {
-          if (active.current !== attempt || pending.current !== frameStarted || resetPending.current) return;
+          if (active.current !== attempt || pending.current !== frameStarted || resetPending.current || finishPending.current) return;
           if (!blob || ws.readyState !== WebSocket.OPEN) {
             pending.current = null;
             scheduleCapture();
@@ -192,10 +238,27 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
 
       ws.onmessage = event => {
         if (active.current !== attempt) return;
-        let reply: Analysis | {type: string; message?: string; frame_id?: number};
+        let reply: Analysis | {type: string; message?: string; frame_id?: number; workout?: WorkoutTelemetry};
         try { reply = JSON.parse(event.data); } catch { return; }
-        if (reply.type === "ready") {
+        if (reply.type === "finished" && finishPending.current) {
+          const record = session.current?.finish(reply.workout);
+          stop();
+          if (record) {
+            const count = record.telemetry.completed_repetitions;
+            setFinished(true);
+            setWorkout(record.telemetry);
+            void saving.submit(record);
+            voiceQueue.offer({key: "finish", kind: "finish",
+              text: `Session complete. ${count} ${count === 1 ? "repetition" : "repetitions"}.`});
+          } else setUnsaved("Session ended without saved workout telemetry.");
+        } else if (finishPending.current) {
+          // One JPEG may already be queued ahead of the finish command.
+          if (reply.type === "analysis" && sent && responseMatches(sent.id, reply.frame_id, tagged) && reply.workout) {
+            latestTelemetry.current = reply.workout;
+          }
+        } else if (reply.type === "ready") {
           ready.current = true;
+          session.current?.start();
           pending.current = null;
           setStatus("Connected · live tracking");
           scheduleCapture();
@@ -210,8 +273,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
           const receivedAt = performance.now();
           const report = reply as Analysis;
           setError("");
-          latestCount.current = report.repetitions;
-          if (report.workout) setWorkout(report.workout);
+          if (report.workout) latestTelemetry.current = report.workout;
           const lifetime = overlayLifetime(capturedAt, receivedAt);
           const sourceMatches = video.current?.videoWidth === sent.width && video.current.videoHeight === sent.height;
           const fresh = lifetime > 0 && sourceMatches;
@@ -233,6 +295,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
           }
           if (receivedAt - lastReadoutAt >= READOUT_INTERVAL_MS ||
               lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== stable) {
+            if (report.workout) setWorkout(report.workout);
             const observations = fresh ? [...new Set(
               Object.values(report.visual_feedback?.ratings ?? {}).flatMap(rating => (
                 rating && rating.level !== "within"
@@ -290,8 +353,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
           pending.current = null;
           scheduleCapture();
         } else if (reply.type === "reset") {
+          if (!resetPending.current) return;
           resetPending.current = false;
-          latestCount.current = null;
+          session.current = newWorkoutSession(exercise, "live");
+          session.current.start();
           guidance = new StableSignal<Guidance>("waiting");
           announcements = new WorkoutVoice(voiceQueue);
           hadPose = false;
@@ -308,7 +373,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
           if (ready.current && (!sent || resetPending.current ||
               !responseMatches(sent.id, reply.frame_id, tagged))) return;
           setError(reply.message || "Live analysis error");
-          if (!ready.current) stop();
+          if (!ready.current) stop("failed");
           else {
             sent = null;
             pending.current = null;
@@ -323,25 +388,30 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
       };
       ws.onclose = event => {
         if (active.current !== attempt) return;
-        stop();
+        stop("failed");
         setError(event.reason || "Connection closed. Start a new live session to continue.");
       };
       interval.current = window.setInterval(() => {
-        if (pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
-          stop();
+        if (!finishPending.current && pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
+          stop("failed");
           setError("The pose server took too long to respond. Start a new live session.");
         }
       }, 250);
     } catch (cause) {
       if (active.current !== attempt) return;
-      stop();
+      stop("failed");
       setError(`Cannot start camera: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
   };
 
   const reset = () => {
-    if (!ready.current || resetPending.current || socket.current?.readyState !== WebSocket.OPEN) return;
+    if (!ready.current || resetPending.current || finishPending.current || socket.current?.readyState !== WebSocket.OPEN) return;
     resetPending.current = true;
+    session.current?.end("cancelled");
+    session.current = null;
+    latestTelemetry.current = null;
+    setWorkout(null);
+    setAnalysis(null);
     voiceQueue.clear();
     clearTimeout(captureTimer.current);
     clearTimeout(overlayTimer.current);
@@ -416,9 +486,24 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
     </div>
     <div className="live-section-head"><h2>Live tracking</h2><p>Browser camera · Python analysis</p></div>
     <div className="live-actions">
-      {!running ? <button type="button" onClick={start}>Start live camera</button> : <button type="button" onClick={finish}>Stop camera</button>}
-      <button type="button" className="secondary" disabled={!running} onClick={reset}>Reset repetitions</button>
+      {!running ? <button type="button" onClick={start}>Start live camera</button> : <button type="button" disabled={finishing} onClick={finish}>{finishing ? "Finalizing…" : "Stop camera"}</button>}
+      <button type="button" className="secondary" disabled={!running || finishing} onClick={reset}>Reset repetitions</button>
     </div>
+    <WorkoutSaveStatus status={saving.status} retry={saving.retry} />
+    {unsaved && <p role="status" className="review-notice">{unsaved}</p>}
+    {partial && <div className="review-notice">
+      Connection ended early. These measurements are unsaved.
+      {" "}<button type="button" className="review-back" onClick={() => {
+        const record = partial.session.finish(partial.telemetry, {partial: true, at: partial.endedAt});
+        if (record) {
+          setPartial(null);
+          setFinished(true);
+          setWorkout(record.telemetry);
+          setUnsaved("Partial session · measurements end at the last analyzed frame.");
+          void saving.submit(record);
+        }
+      }}>Save partial workout</button>
+    </div>}
     <fieldset className="live-coaching-controls">
       <legend>Coaching preferences</legend>
       <label><input type="checkbox" checked={mirrored} onChange={event => {
@@ -459,7 +544,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise}: {
       <li data-rating="significant">Significant deviation</li><li data-rating="neutral">Unrated or uncertain</li>
     </ul>
     <canvas ref={capture} style={{display:"none"}} aria-hidden="true" />
-    <div className="live-section-head"><h2>Movement telemetry</h2><p>Live provisional measurements</p></div>
+    <div className="live-section-head"><h2>Movement telemetry</h2><p>{finished ? "Session snapshot · provisional scoring" : "Live provisional measurements"}</p></div>
     <div className="live-metrics">
       <article><small>REPETITIONS</small><strong>{analysis?.repetitions ?? "—"}</strong></article>
       <article><small>MOVEMENT PHASE</small><strong>{analysis?.phase ?? "—"}</strong></article>

@@ -1,0 +1,56 @@
+.real-workouts .workout-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+.workout-stat-grid div, .workout-detail summary span:first-child {
+  display: grid;
+  gap: 4px;
+}
+.real-workouts .workout-stat-grid b { font-size: 1.25rem; color: #dff7ec; }
+.real-workouts .workout-stat-grid span, .real-workouts small { color: #a8c1b6; }
+.workout-filters, .workout-chart-picker {
+  display: flex;
+  gap: 14px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin-block: 20px;
+}
+.workout-filters label, .workout-chart-picker label { display: grid; gap: 5px; }
+.real-workouts input[type="date"], .real-workouts select {
+  color-scheme: dark;
+  color: #dff7ec;
+  background: #10231c;
+  border: 1px solid #36584c;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.measured-chart ol { padding: 0; list-style: none; }
+.measured-chart li {
+  display: grid;
+  grid-template-columns: minmax(85px, 150px) minmax(25px, 1fr) minmax(65px, max-content);
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+.measured-track {
+  display: block;
+  height: 9px;
+  background: #243c33;
+  border-radius: 9px;
+}
+.measured-track i {
+  display: block;
+  min-height: 9px;
+  background: #69ecc0;
+  border-radius: 9px;
+}
+.real-workouts .workout-detail { border-top: 1px solid #29473c; padding: 12px 0; }
+.workout-detail summary { cursor: pointer; }
+.workout-detail summary > span { display: inline-grid; margin: 0 18px 5px 3px; }
+.workout-detail-content { padding: 12px 4px; }
+.workout-detail-content p { margin-block: 10px; }
+.real-workouts .recent-row { grid-template-columns: 1fr auto; }
+.real-workouts .recent-row > div { display: grid; gap: 4px; }
+.chart-card.measured-chart { min-height: 0; margin-bottom: 12px; }

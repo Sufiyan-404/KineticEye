@@ -3,6 +3,9 @@ export type Exercise = "pushup" | "squat";
 export interface WorkoutTelemetry {
   schema_version: 1;
   exercise: Exercise;
+  pose_engine?: string | null;
+  pose_device?: string | null;
+  measurement_limitations?: string[];
   completed_repetitions: number;
   session_duration_seconds: number | null;
   estimated_time_under_tension_seconds: number;
