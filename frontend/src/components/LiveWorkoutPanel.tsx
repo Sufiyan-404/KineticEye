@@ -1,3 +1,4 @@
+import { cameraErrorMessage } from "../lib/serviceState";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { API_BASE, type Exercise, type WorkoutTelemetry } from "../lib/analysisApi";
@@ -147,7 +148,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     setAnalysis(null);
     setWorkout(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Camera access requires localhost or HTTPS and a supported browser.");
+      setError("Camera access requires localhost or HTTPS in a supported browser. You can also open a prerecorded demo.");
       return;
     }
     session.current = newWorkoutSession(exercise, "live");
@@ -389,18 +390,19 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       ws.onclose = event => {
         if (active.current !== attempt) return;
         stop("failed");
-        setError(event.reason || "Connection closed. Start a new live session to continue.");
+        setError(event.reason ? `Connection closed: ${event.reason} Start a new session or use a prerecorded demo.` :
+          "Connection closed. Check the backend, then start a new session or use a prerecorded demo.");
       };
       interval.current = window.setInterval(() => {
         if (!finishPending.current && pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
           stop("failed");
-          setError("The pose server took too long to respond. Start a new live session.");
+          setError("The pose server took too long to respond. Check backend readiness and restart live tracking, or use a prerecorded demo.");
         }
       }, 250);
     } catch (cause) {
       if (active.current !== attempt) return;
       stop("failed");
-      setError(`Cannot start camera: ${cause instanceof Error ? cause.message : String(cause)}`);
+      setError(cameraErrorMessage(cause));
     }
   };
 

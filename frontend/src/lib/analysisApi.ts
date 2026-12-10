@@ -1,3 +1,5 @@
+import { uploadFailureMessage } from "./serviceState";
+
 export type Exercise = "pushup" | "squat";
 
 export interface WorkoutTelemetry {
@@ -127,7 +129,7 @@ export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (messa
     xhr.onload = () => {
       finish();
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(serverError(xhr.response, `Analysis failed (HTTP ${xhr.status})`));
+        reject(new Error(uploadFailureMessage(xhr.status, xhr.response)));
         return;
       }
       const result = xhr.response as Partial<AnalysisResult> | null;
@@ -138,8 +140,8 @@ export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (messa
       }
       resolve(result as AnalysisResult);
     };
-    xhr.onerror = () => { finish(); reject(new Error("Could not reach the video analysis server.")); };
-    xhr.ontimeout = () => { finish(); reject(new Error("The request timed out. Try a shorter recording.")); };
+    xhr.onerror = () => { finish(); reject(new Error(uploadFailureMessage(0, null))); };
+    xhr.ontimeout = () => { finish(); reject(new Error("Analysis timed out. Check backend readiness and retry with a shorter clip, or open a cached demo result.")); };
     xhr.onabort = () => { finish(); reject(new DOMException("Analysis cancelled", "AbortError")); };
     signal.addEventListener("abort", abort, {once: true});
     const body = new FormData();

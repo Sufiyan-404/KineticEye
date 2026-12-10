@@ -1,3 +1,4 @@
+import { DemoPanel } from "./components/DemoPanel";
 import { EyePanel } from "./components/EyePanel";
 import { DashboardHistory, WorkoutPerformance } from "./components/WorkoutHistory";
 import { useWorkoutHistory } from "./components/useWorkoutHistory";
@@ -51,7 +52,8 @@ type Screen =
   | "eye"
   | "settings"
   | "recorded"
-  | "live";
+  | "live"
+  | "demo";
 
 type IconName =
   | "arrow"
@@ -1470,6 +1472,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
             <button key={item.id} className={chapter === item.id ? "is-active" : ""} aria-current={chapter === item.id ? "step" : undefined} onClick={() => goChapter(item.id)}>{item.label}</button>
           ))}
           <button onClick={() => navigate("library")}>Exercises</button>
+          <button onClick={() => navigate("demo")}>Competition demo</button>
         </nav>
         <div className="header-status">
           <span className="chapter-readout" aria-live="polite"><b>{String(activeIndex + 1).padStart(2, "0")}</b> / {CHAPTERS[activeIndex]?.label}</span>
@@ -1484,6 +1487,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
             <button key={item.id} className={chapter === item.id ? "is-active" : ""} onClick={() => goChapter(item.id)}><span>{String(i + 1).padStart(2, "0")}</span>{item.label}</button>
           ))}
           <button onClick={() => navigate("library")}><span>—</span>Exercise library</button>
+          <button onClick={() => navigate("demo")}><span>—</span>Competition demo</button>
           <Button onClick={startJourney} icon="arrow">Start your journey</Button>
         </nav>
       )}
@@ -1612,12 +1616,12 @@ function Onboarding({ navigate }: { navigate: (screen: Screen) => void }) {
   return <main className="onboarding"><header><Logo onClick={() => navigate("landing")} /><span>Step {step} of 3</span></header><div className="progress"><i style={{ width: `${step * 33.33}%` }} /></div><section>{step === 1 && <><p className="section-index">LET'S GET ACQUAINTED</p><CinematicText as="h2" text="What should we call you?" /><p>This helps us make the experience feel like yours.</p><label>Your name<input defaultValue="Alex" /></label><div className="split-fields"><label>Age<input type="number" placeholder="Age" /></label><label>Gender<select defaultValue=""><option value="" disabled>Select</option><option>Woman</option><option>Man</option><option>Non-binary</option><option>Prefer not to say</option></select></label></div></>}{step === 2 && <><p className="section-index">YOUR PRACTICE</p><CinematicText as="h2" text="What are you training for?" /><p>Select any goals that feel relevant right now.</p><div className="choice-grid">{["Build strength", "Improve form", "Stay consistent", "Track progress", "Move more", "Train at home"].map((x, i) => <button className={i < 2 ? "selected" : ""} key={x}><span>{x}</span>{i < 2 && <Icon name="check" />}</button>)}</div></>}{step === 3 && <><p className="section-index">SAMPLE WEEKLY ACTIVITY</p><CinematicText as="h2" text="Make it fit your day." /><p>You can change these preferences at any time.</p><label>Experience level<select><option>Getting started</option><option>Some experience</option><option>Experienced</option></select></label><label>Time available per day<select><option>15–30 minutes</option><option>30–45 minutes</option><option>45–60 minutes</option></select></label><p className="privacy-note">Your profile data is used only to personalize the experience.</p></>}<div className="onboard-actions">{step > 1 ? <Button variant="ghost" onClick={() => setStep(step - 1)}>Back</Button> : <span />}{step < 3 ? <Button onClick={() => setStep(step + 1)} icon="arrow">Continue</Button> : <Button onClick={() => navigate("dashboard")} icon="arrow">Enter KineticEye</Button>}</div></section></main>;
 }
 
-const navItems: [Screen, IconName, string][] = [["dashboard", "home", "Overview"], ["recorded", "chart", "Analyze video"], ["live", "play", "Live workout"], ["analytics", "chart", "My performance"], ["library", "grid", "Exercises"], ["eye", "eye", "The Eye"]];
+const navItems: [Screen, IconName, string][] = [["dashboard", "home", "Overview"], ["recorded", "chart", "Analyze video"], ["live", "play", "Live workout"], ["analytics", "chart", "My performance"], ["library", "grid", "Exercises"], ["eye", "eye", "The Eye"], ["demo", "play", "Competition demo"]];
 
 function AppShell({ screen, navigate, children, guest }: {
   screen: Screen; navigate: (s: Screen) => void; children: React.ReactNode; guest: boolean;
 }) {
-  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav>{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>{guest ? "GU" : "DP"}</span><div><b>{guest ? "Guest" : "Demo profile"}</b><small>Local workout history</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
+  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav>{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>{guest ? "GU" : "DP"}</span><div><b>{guest ? "Guest" : "Demo profile"}</b><small>Local workout history</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("demo")}>Demo</button><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.filter(([id]) => id !== "demo").map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
 }
 
 function Dashboard({ navigate, history }: { navigate: (s: Screen) => void; history: ReturnType<typeof useWorkoutHistory> }) {
@@ -1753,7 +1757,7 @@ export default function App() {
   };
   const history = useWorkoutHistory(profile);
   const guest = profile === "guest";
-  const [screen, setScreen] = useState<Screen>("landing");
+  const [screen, setScreen] = useState<Screen>(() => new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "landing");
   const [exercise, setExercise] = useState<Exercise>("pushup");
   const navigate = (next: Screen) => { setScreen(next); window.scrollTo({ top: 0, behavior: "smooth" }); };
   let content: React.ReactNode;
@@ -1773,6 +1777,7 @@ export default function App() {
     library: <Library openAnalysis={(next, movement) => { setExercise(movement); navigate(next); }} />,
     eye: <EyePanel key={profile} records={history.records} loading={history.loading} historyError={history.error}
       onHistory={() => navigate("analytics")} />,
+    demo: <DemoPanel onLive={() => navigate("live")} onRecorded={() => navigate("recorded")} />,
     settings: <Settings guest={guest} onSwitch={() => { if (!guest) selectProfile("guest"); navigate(guest ? "auth" : "dashboard"); }} />,
   };
     content = <AppShell screen={screen} navigate={navigate} guest={guest}>{views[screen]}</AppShell>;

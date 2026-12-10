@@ -11,7 +11,7 @@ const questions = ["How was my last workout?", "Why was my workout not counted?"
   "What should I focus on next?", "How can I improve my push-ups?", "How can I improve my squat technique?"];
 type Message = {question: string; answer: EyeAnswer};
 
-function Answer({answer, title}: {answer: EyeAnswer; title?: string}) {
+export function EyeAnswerCard({answer, title}: {answer: EyeAnswer; title?: string}) {
   const sections = [
     {name: "What went well", items: answer.positives},
     {name: "Measured observations", items: answer.observations},
@@ -167,7 +167,7 @@ export function EyePanel({records, loading, historyError, onHistory}: {
           <p>{selected.telemetry.completed_repetitions} measured reps · {exerciseName[selected.telemetry.exercise]} · {selected.status}</p>
           <details><summary>Measured workout record</summary><WorkoutMetrics workout={selected.telemetry} /></details>
           <button type="button" className="review-back" disabled={waiting !== null} onClick={() => void send("report")}>Generate report</button>
-          {report && <Answer answer={report} />}
+          {report && <EyeAnswerCard answer={report} />}
         </> : <p>Select a saved workout to generate a report.</p>}
       </section>
       <section aria-label="Ask My Coach">
@@ -176,7 +176,7 @@ export function EyePanel({records, loading, historyError, onHistory}: {
         <div className="eye-example-questions">{questions.map(question => <button type="button" className="review-back"
           key={question} disabled={waiting !== null} onClick={() => void send("chat", question)}>{question}</button>)}</div>
         <div aria-live="polite">{messages.map((message, index) =>
-          <Answer key={index} title={message.question} answer={message.answer} />)}</div>
+          <EyeAnswerCard key={index} title={message.question} answer={message.answer} />)}</div>
         <form onSubmit={event => { event.preventDefault(); void send("chat", draft); }}>
           <label>Your question<textarea rows={3} maxLength={360} value={draft}
             placeholder="Ask about technique, measured results or tracking."
