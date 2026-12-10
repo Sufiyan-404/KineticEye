@@ -6,6 +6,7 @@ from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
+from live_visual_feedback import visual_feedback
 from workout_telemetry import EXERCISES, WorkoutAnalysis
 
 logger = logging.getLogger('kineticeye.live')
@@ -56,6 +57,7 @@ class Session:
                 'exercise': self.tracker.exercise,
                 'repetitions': self.tracker.counter.count, 'phase': str(phase),
                 'posture_status': posture, 'readiness': readiness,
+                'visual_feedback': visual_feedback(self.tracker, angles, analysis, posture, readiness),
                 'form_observations': analysis['feedback'] if posture == 'valid_with_observations' else [],
                 'angles': {k: round(float(v), 1) if v is not None else None for k,v in angles.items()},
                 'landmarks': points}

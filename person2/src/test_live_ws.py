@@ -46,6 +46,9 @@ def test_right_side_full_partial_and_stationary_cycles(monkeypatch):
             results = [sample(ws, detector, clock, "right", phase, frames=4) for phase in phases]
             assert [r["phase"].lower() for r in results] == phases
             assert [r["repetitions"] for r in results] == [0, 0, 0, 0, 0, 1, 1]
+            assert results[4]["visual_feedback"]["side"] == "right"
+            assert "elbow_angle" in results[4]["visual_feedback"]["ratings"]
+            assert "elbow_angle" not in results[5]["visual_feedback"]["ratings"]
             sample(ws, detector, clock, "right", "bottom", frames=4)
             ws.send_json({"type": "reset"})
             assert ws.receive_json() == {"type": "reset", "repetitions": 0}
@@ -78,6 +81,7 @@ def test_sessions_and_tracking_continuity(monkeypatch):
                 result = sample(two, second, clock, "hidden", "bottom")
                 assert result["phase"] == "UNKNOWN" and result["repetitions"] == 0
                 assert result["readiness"] == "tracking_lost"
+                assert result["visual_feedback"]["ratings"] == {}
                 assert sample(two, second, clock, "right", "top", frames=4)["repetitions"] == 0
     assert first.closed and second.closed
 
