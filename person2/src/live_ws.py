@@ -6,7 +6,7 @@ from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
-from live_visual_feedback import visual_feedback
+from live_visual_feedback import reference_phase, visual_feedback
 from workout_telemetry import EXERCISES, WorkoutAnalysis
 
 logger = logging.getLogger('kineticeye.live')
@@ -58,12 +58,13 @@ class Session:
                 'repetitions': self.tracker.counter.count, 'phase': str(phase),
                 'posture_status': posture, 'readiness': readiness,
                 'visual_feedback': visual_feedback(self.tracker, angles, analysis, posture, readiness),
+                'reference_phase': reference_phase(self.tracker, landmarks, phase, posture, readiness),
                 'form_observations': analysis['feedback'] if posture == 'valid_with_observations' else [],
                 'angles': {k: round(float(v), 1) if v is not None else None for k,v in angles.items()},
                 'landmarks': points}
         if segment is not None or self.last_snapshot_at is None or received_at - self.last_snapshot_at >= 1:
             self.last_snapshot_at = received_at
-            reply["workout"] = self.tracker.snapshot(recent=5)
+            reply["workout"] = self.tracker.snapshot(recent=5, include_angles=False)
         return reply
 
     def reset(self):
@@ -111,14 +112,17 @@ async def live(websocket: WebSocket):
                 metadata = {} if frame_id is None else {"frame_id": frame_id}
                 frame_id = None
                 if len(data) > MAX_BYTES:
+                    session.tracker.series.interrupt()
                     await websocket.send_json({'type':'error','message':'Frame too large', **metadata})
                     continue
                 try:
                     result = await run_in_threadpool(session.process, data)
                     await websocket.send_json({**result, **metadata})
                 except ValueError as exc:
+                    session.tracker.series.interrupt()
                     await websocket.send_json({'type':'error','message':str(exc), **metadata})
                 except Exception:
+                    session.tracker.series.interrupt()
                     logger.exception('Live frame processing error')
                     await websocket.send_json({'type':'error','message':'Frame processing failed', **metadata})
             elif message.get('text'):

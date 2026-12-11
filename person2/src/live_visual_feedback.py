@@ -3,6 +3,7 @@
 from form_analyzer import (DEPTH_ELBOW_MAX_ANGLE, HIP_MIN_ANGLE, SHOULDER_MAX_ANGLE,
                            SHOULDER_MIN_ANGLE)
 from pushup_angle_demo import is_valid_number
+from repetition_counter import STATE_COMING_UP, STATE_GOING_DOWN
 
 
 def visual_feedback(workout, angles, analysis, posture, readiness):
@@ -46,3 +47,24 @@ def visual_feedback(workout, angles, analysis, posture, readiness):
             rate("hip_angle", angles.get("hip_angle"), rules.standing_hip, 180, 12,
                  "Standing hip angle", "Finish by standing upright.")
     return {"side": side, "ratings": ratings}
+
+
+def reference_phase(workout, landmarks, phase, posture, readiness):
+    """Expose a reliable side and coaching phase without changing tracking decisions."""
+    if posture not in ("valid", "valid_with_observations") or readiness not in ("ready", "active"):
+        return None
+    side = workout.tracker.side
+    joints = ("shoulder", "elbow", "wrist", "hip", "knee", "ankle") if workout.exercise == "pushup" else (
+        "shoulder", "hip", "knee", "ankle", "heel", "foot_index")
+    for joint in joints:
+        visibility = landmarks.get(f"{side}_{joint}", {}).get("visibility")
+        if not is_valid_number(visibility) or visibility < .65:
+            return None
+    if workout.exercise == "squat":
+        return {"STANDING": "start", "COMPLETED": "start", "DESCENT": "lowering",
+                "BOTTOM": "bottom", "ASCENT": "rising"}.get(phase)
+    if phase == "TOP" and readiness == "ready":
+        return "start"
+    if phase == "BOTTOM" and readiness == "active":
+        return "bottom"
+    return {STATE_GOING_DOWN: "lowering", STATE_COMING_UP: "rising"}.get(workout.counter.state)

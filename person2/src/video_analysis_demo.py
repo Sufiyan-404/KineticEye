@@ -428,11 +428,12 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                         origin_pts = pts - frame_number / source_fps
                     timestamp = pts - origin_pts if origin_pts is not None else math.nan
                     nominal = frame_number / source_fps
-                    if not math.isfinite(timestamp) or timestamp < 0 or (last_time is not None and timestamp <= last_time):
+                    trusted_time = math.isfinite(timestamp) and timestamp >= 0 and (last_time is None or timestamp > last_time)
+                    if not trusted_time:
                         timestamp = nominal if last_time is None else max(nominal, last_time + 1 / source_fps)
                     last_time = timestamp
                     angles, form, posture, _, segment = tracker.update(
-                        landmarks, timestamp, len(rows), (size[1], size[0]))
+                        landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time)
                     row = (_feature_row(angles, form, frame_number) if options.exercise == "pushup"
                            else {"frame_number": frame_number})
                     person_found = bool(landmarks)

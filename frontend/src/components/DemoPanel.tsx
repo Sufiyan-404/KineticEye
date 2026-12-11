@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import pushup from "../demoData/stationary-pushup.json";
 import squat from "../demoData/stationary-squat.json";
 import { analyzeVideo, type Exercise } from "../lib/analysisApi";
-import { DEMO_LABELS, DemoAttempt, demoResult, demoWorkout, readDemoFile, readDemoPackage,
+import { DEMO_CACHE_LIMIT, DEMO_LABELS, DemoAttempt, demoResult, demoWorkout, readDemoFile, readDemoPackage,
   validateDemoClip, type DemoPackage, type DemoResult } from "../lib/demoMode";
 import { askEye, type EyeAnswer } from "../lib/eyeApi";
 import { buildEyeRequestContext } from "../lib/eyeContext";
@@ -132,7 +132,18 @@ export function DemoPanel({onLive, onRecorded}: {onLive: () => void; onRecorded:
   const exportPackage = () => {
     if (!result || !report) return;
     const data = readDemoPackage({...result, version: 1, provenance: "recorded-analysis", report});
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+    const json = (value: DemoPackage) => new Blob([JSON.stringify(value)], {type: "application/json"});
+    let blob = json(data);
+    if (blob.size > DEMO_CACHE_LIMIT && data.telemetry.angle_series) {
+      const {angle_series: _series, ...compact} = data.telemetry;
+      blob = json({...data, telemetry: compact});
+      setNotice("Exported measured totals and report. The angle series exceeded the demo package size limit.");
+    }
+    if (blob.size > DEMO_CACHE_LIMIT) {
+      setError("This result exceeds the demo package size limit. Try a shorter authorized clip.");
+      return;
+    }
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = `kineticeye-demo-${exercise}.json`;

@@ -1,3 +1,4 @@
+import { cleanAngleTimeline } from "./angleTimeline.ts";
 import type { AnalysisResult, Exercise, WorkoutTelemetry } from "./analysisApi";
 
 export type WorkoutSource = "live" | "recorded";
@@ -59,6 +60,11 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
       const duration = number(rep.duration_seconds);
       if (id === null || id < 1 || id > reps || duration === null || seen.has(id)) continue;
       seen.add(id);
+      const minimumPrimary = number(rep.minimum_primary_angle_degrees, 180);
+      const minimumHip = number(rep.minimum_hip_angle_degrees, 180);
+      const maximumTrunk = number(rep.maximum_trunk_angle_degrees, 180);
+      const depth = number(rep.projected_depth_above_knee_ratio, 1, -1);
+      const coverage = number(rep.tracking_coverage, 1);
       repetitions.push({
         number: id,
         duration_seconds: duration,
@@ -66,9 +72,15 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
         concentric_seconds: number(rep.concentric_seconds, duration),
         angle_range_degrees: angles(rep.angle_range_degrees),
         form_observations: messages(rep.form_observations, 4),
+        ...(minimumPrimary !== null ? {minimum_primary_angle_degrees: minimumPrimary} : {}),
+        ...(minimumHip !== null ? {minimum_hip_angle_degrees: minimumHip} : {}),
+        ...(maximumTrunk !== null ? {maximum_trunk_angle_degrees: maximumTrunk} : {}),
+        ...(depth !== null ? {projected_depth_above_knee_ratio: depth} : {}),
+        ...(coverage !== null ? {tracking_coverage: coverage} : {}),
       });
     }
   }
+  const timeline = cleanAngleTimeline(data.angle_series, data.exercise, reps);
   const engine = typeof data.pose_engine === "string" && /^[\w.-]{1,40}$/.test(data.pose_engine) ? data.pose_engine : null;
   const device = typeof data.pose_device === "string" && /^[\w.:-]{1,40}$/.test(data.pose_device) ? data.pose_device : null;
   return {
@@ -85,6 +97,7 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
     repetitions: repetitions.sort((a, b) => a.number - b.number),
     repetitions_omitted: reps - repetitions.length,
     angle_range_degrees: angles(data.angle_range_degrees),
+    ...(timeline ? {angle_series: timeline} : {}),
     form_observations: messages(data.form_observations),
     measurement_limitations: messages(data.measurement_limitations),
   };

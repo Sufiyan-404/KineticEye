@@ -199,7 +199,7 @@ class EyeService:
 
 
 def measurement_limits(context):
-    limits = ["Side-view 2D estimates; no angle time series, bilateral symmetry or medical assessment."]
+    limits = ["Side-view 2D estimates; no bilateral symmetry or medical assessment. Angle time series are omitted from coaching context."]
     if context:
         current = context.current
         if current.status == "partial":

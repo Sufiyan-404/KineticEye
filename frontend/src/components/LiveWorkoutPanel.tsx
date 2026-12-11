@@ -1,3 +1,6 @@
+import { alignmentArrow, ghostReference } from "../lib/ghostTrainer";
+import { practiceComparison, practiceDrills, shouldSaveWorkout, suggestedPractice, type PracticeDrill } from "../lib/correctivePractice";
+import type { WorkoutRecord } from "../lib/workoutHistory";
 import { cameraErrorMessage } from "../lib/serviceState";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -28,6 +31,7 @@ type Analysis = OverlayPose & {
 type Readout = Pick<Analysis, "repetitions" | "phase" | "angles" | "detected"> & {
   guidance: Guidance;
   observations: string[];
+  targeted: string | null;
 };
 
 const LIVE_URL = `${API_BASE.replace(/^http/, "ws")}/ws/live`;
@@ -45,6 +49,14 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
   const latestTelemetry = useRef<WorkoutTelemetry | null>(null);
   const [partial, setPartial] = useState<{session: WorkoutSession; telemetry: WorkoutTelemetry; endedAt: number} | null>(null);
   const [finished, setFinished] = useState(false);
+  const [drillId, setDrillId] = useState("");
+  const selectedDrill = practiceDrills[exercise].find(drill => drill.id === drillId) ?? null;
+  const activeDrill = useRef<PracticeDrill | null>(null);
+  const [practiceSummary, setPracticeSummary] = useState<{drill: PracticeDrill; record: WorkoutRecord} | null>(null);
+  const [showGhost, setShowGhost] = useState(false);
+  const ghostEnabled = useRef(false);
+  const [showCorrections, setShowCorrections] = useState(false);
+  const correctionsEnabled = useRef(false);
   const [unsaved, setUnsaved] = useState("");
   const saving = useWorkoutSave(saveWorkout);
   const video = useRef<HTMLVideoElement>(null);
@@ -75,10 +87,11 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     const previous = session.current;
     const telemetry = latestTelemetry.current;
     previous?.end(reason);
-    if (reason === "failed" && previous && telemetry?.session_duration_seconds != null) {
+    if (reason === "failed" && activeDrill.current === null && previous && telemetry?.session_duration_seconds != null) {
       setPartial({session: previous, telemetry, endedAt: Date.now()});
     }
     session.current = null;
+    activeDrill.current = null;
     latestTelemetry.current = null;
     voiceQueue.clear();
     active.current = null;
@@ -142,6 +155,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     voiceQueue.clear();
     setPartial(null);
     setFinished(false);
+    setPracticeSummary(null);
     setUnsaved("");
     saving.clear();
     setError("");
@@ -152,6 +166,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       return;
     }
     session.current = newWorkoutSession(exercise, "live");
+    const practice = selectedDrill;
+    activeDrill.current = practice;
     const attempt = Symbol();
     const startedAt = performance.now();
     let sent: {id: number; at: number; width: number; height: number} | null = null;
@@ -164,6 +180,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     let analyzedFrames = 0;
     let lastMeasurementAt = startedAt;
     let guidance = new StableSignal<Guidance>("waiting");
+    let visualCue = new StableSignal<string | null>(null);
     let announcements = new WorkoutVoice(voiceQueue);
     let hadPose = false;
     let lastReadoutAt = -Infinity;
@@ -248,7 +265,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
             const count = record.telemetry.completed_repetitions;
             setFinished(true);
             setWorkout(record.telemetry);
-            void saving.submit(record);
+            if (shouldSaveWorkout(practice)) void saving.submit(record);
+            else if (practice) setPracticeSummary({drill: practice, record});
             voiceQueue.offer({key: "finish", kind: "finish",
               text: `Session complete. ${count} ${count === 1 ? "repetition" : "repetitions"}.`});
           } else setUnsaved("Session ended without saved workout telemetry.");
@@ -284,6 +302,12 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
           const working = rawGuidance === "ready" || rawGuidance === "active";
           const stable = guidance.update(rawGuidance, receivedAt, working ? 380 : 220);
           const correction = working ? strongestCorrection(report.visual_feedback) : null;
+          const targeted = practice ? report.visual_feedback?.ratings[practice.signal] : correction?.rating;
+          const target = working && fresh && (correctionsEnabled.current || practice) && targeted &&
+            targeted.level !== "within" ? practice?.signal ?? correction?.key ?? null : null;
+          if (!target) visualCue = new StableSignal<string | null>(null);
+          const stableCue = visualCue.update(target, receivedAt, 260);
+          const cueText = target && stableCue === target ? targeted?.text ?? null : null;
           if (fresh) {
             announcements.observe(stable, report.repetitions, correction && {
               key: correction.key, text: correction.rating.text,
@@ -295,7 +319,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
             voiceQueue.discard("milestone");
           }
           if (receivedAt - lastReadoutAt >= READOUT_INTERVAL_MS ||
-              lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== stable) {
+              lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== stable ||
+              lastReadout.targeted !== cueText) {
             if (report.workout) setWorkout(report.workout);
             const observations = fresh ? [...new Set(
               Object.values(report.visual_feedback?.ratings ?? {}).flatMap(rating => (
@@ -304,7 +329,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
               )),
             )].slice(0, 3) : [];
             lastReadout = {repetitions: report.repetitions, phase: fresh ? report.phase : "—",
-              detected: fresh && report.detected, angles: fresh ? report.angles : {}, guidance: stable, observations};
+              detected: fresh && report.detected, angles: fresh ? report.angles : {}, guidance: stable, observations, targeted: cueText};
             lastReadoutAt = receivedAt;
             setAnalysis(lastReadout);
           }
@@ -313,10 +338,15 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
           clearTimeout(overlayTimer.current);
           const drawStarted = performance.now();
           if (drewPose) {
+            const reference = ghostEnabled.current && working ? ghostReference(report, exercise, fresh) : null;
+            const arrow = cueText && stableCue === "hip_angle" ? alignmentArrow(report, exercise, fresh) : null;
             drawOverlay(canvas.current, report, exercise, sent.width, sent.height,
-              overlayScale(sent.width, sent.height, report.width, report.height), mirror.current);
+              overlayScale(sent.width, sent.height, report.width, report.height), mirror.current, reference, arrow);
             overlayTimer.current = window.setTimeout(() => {
               clearOverlay(canvas.current);
+              visualCue = new StableSignal<string | null>(null);
+              setAnalysis(previous => previous?.targeted ? {...previous, targeted: null} : previous);
+              if (lastReadout?.targeted) lastReadout = {...lastReadout, targeted: null};
               voiceQueue.discard("form");
               voiceQueue.discard("ready");
               voiceQueue.discard("tracking");
@@ -359,6 +389,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
           session.current = newWorkoutSession(exercise, "live");
           session.current.start();
           guidance = new StableSignal<Guidance>("waiting");
+          visualCue = new StableSignal<string | null>(null);
           announcements = new WorkoutVoice(voiceQueue);
           hadPose = false;
           lastReadout = null;
@@ -422,6 +453,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     socket.current.send(JSON.stringify({type: "reset"}));
   };
 
+  const suggestion = finished && !practiceSummary && workout ? suggestedPractice(workout) : null;
   return <section className="review-analysis live-review">
     <style>{`
       .live-review { --accent:#69ecc0; --soft:#a6beb4; }
@@ -468,6 +500,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       .live-review .live-legend [data-rating=within]::before {color:#5af5bf}
       .live-review .live-legend [data-rating=moderate]::before {color:#f5ca65}
       .live-review .live-legend [data-rating=significant]::before {color:#ff858b}
+      .live-review .live-legend [data-rating=reference]::before {content:"┄";color:#9bd2ff}
       .live-review .live-footnote {max-width:1100px;border-top:1px solid rgba(97,159,122,.3);margin-top:24px;padding-top:16px}
       @media(max-width:760px){.live-review .live-intro{grid-template-columns:1fr}.live-review .live-reference{min-height:220px}.live-review .live-camera{border-radius:15px}.live-review .live-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
     `}</style>
@@ -486,9 +519,17 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
         <ol><li><span>01</span>Position the camera to your side, not directly in front.</li><li><span>02</span>Keep your {details.joints} visible.</li><li><span>03</span>{details.ready} Move at a controlled pace.</li></ol>
       </aside>
     </div>
+    <fieldset className="live-coaching-controls">
+      <legend>Session focus</legend>
+      <label>Corrective practice <select value={drillId} disabled={running} onChange={event => setDrillId(event.target.value)}>
+        <option value="">Regular workout</option>
+        {practiceDrills[exercise].map(drill => <option key={drill.id} value={drill.id}>{drill.label}</option>)}
+      </select></label>
+      {selectedDrill && <p>{selectedDrill.cue} Stop if you feel significant pain. Practice is unsaved unless you choose to save it.</p>}
+    </fieldset>
     <div className="live-section-head"><h2>Live tracking</h2><p>Browser camera · Python analysis</p></div>
     <div className="live-actions">
-      {!running ? <button type="button" onClick={start}>Start live camera</button> : <button type="button" disabled={finishing} onClick={finish}>{finishing ? "Finalizing…" : "Stop camera"}</button>}
+      {!running ? <button type="button" onClick={start}>{selectedDrill ? "Start corrective practice" : "Start live camera"}</button> : <button type="button" disabled={finishing} onClick={finish}>{finishing ? "Finalizing…" : "Stop camera"}</button>}
       <button type="button" className="secondary" disabled={!running || finishing} onClick={reset}>Reset repetitions</button>
     </div>
     <WorkoutSaveStatus status={saving.status} retry={saving.retry} />
@@ -508,6 +549,16 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     </div>}
     <fieldset className="live-coaching-controls">
       <legend>Coaching preferences</legend>
+      <label><input type="checkbox" checked={showGhost} onChange={event => {
+        ghostEnabled.current = event.target.checked;
+        setShowGhost(ghostEnabled.current);
+        clearOverlay(canvas.current);
+      }} /> Ghost Trainer reference</label>
+      <label><input type="checkbox" checked={showCorrections} onChange={event => {
+        correctionsEnabled.current = event.target.checked;
+        setShowCorrections(correctionsEnabled.current);
+        clearOverlay(canvas.current);
+      }} /> Targeted correction guidance</label>
       <label><input type="checkbox" checked={mirrored} onChange={event => {
         mirror.current = event.target.checked;
         setMirrored(mirror.current);
@@ -528,9 +579,12 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
         : "Speech is unavailable in this browser. Text coaching is available."}</small>}
     </fieldset>
     <p role="status" className="live-help">{status}</p>
+    {showGhost && <p className="live-help">The illustrative reference appears when the relevant joints and side-view phase are reliable.</p>}
     {running && analysis && <p role="status" className="live-help">{guidanceText(analysis.guidance, details.joints, details.ready)}</p>}
     {running && (analysis?.observations.length ?? 0) > 0 &&
       <p className="live-help">{analysis?.observations.join(" ")}</p>}
+    {running && (showCorrections || selectedDrill) && analysis?.targeted &&
+      <p className="live-help"><b>Targeted correction</b> · {analysis.targeted}</p>}
     {error && <div role="alert" className="review-error">{error}</div>}
     <div className="live-camera" data-mirrored={mirrored}>
       <video ref={video} autoPlay playsInline muted aria-label="Webcam preview"
@@ -554,7 +608,32 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       <article><small>{exercise === "squat" ? "TRUNK INCLINATION" : "SHOULDER ANGLE"}</small><strong>{angle(analysis?.angles[exercise === "squat" ? "trunk_angle" : "shoulder_angle"])}</strong></article>
       <article><small>HIP ANGLE</small><strong>{angle(analysis?.angles.hip_angle)}</strong></article>
     </div>
+    {practiceSummary && <PracticeResult entry={practiceSummary} saveStatus={saving.status} save={() => {
+      if (shouldSaveWorkout(practiceSummary.drill, true)) void saving.submit(practiceSummary.record);
+    }} />}
+    {suggestion && suggestion.id !== drillId && <div className="review-notice">
+      <p>Measured observations suggest a practice focus of {suggestion.label.toLowerCase()}.</p>
+      <button type="button" className="review-back" onClick={() => setDrillId(suggestion.id)}>Choose this corrective practice</button>
+    </div>}
     {workout && <WorkoutMetrics workout={workout} />}
     <p className="live-help live-footnote">Counting uses provisional side-view thresholds. Shallow movements and frames with insufficient tracking can prevent a repetition from counting.</p>
+  </section>;
+}
+
+function PracticeResult({entry, saveStatus, save}: {
+  entry: {drill: PracticeDrill; record: WorkoutRecord};
+  saveStatus: ReturnType<typeof useWorkoutSave>["status"];
+  save: () => void;
+}) {
+  const {drill, record} = entry;
+  const count = record.telemetry.completed_repetitions;
+  const comparison = practiceComparison(record.telemetry, drill);
+  return <section className="review-notice" aria-label="Corrective practice summary">
+    <h3>{drill.label} practice summary</h3>
+    <p>{count} measured {count === 1 ? "repetition" : "repetitions"}. {saveStatus === "saved" ? "Saved to workout history." : "Practice is not in your workout history."}</p>
+    {comparison ? <p>{drill.measurement} changed from {comparison.before.toFixed(1)} to {comparison.after.toFixed(1)} {drill.unit}.
+      {" "}This compares the first two and last two retained comparable repetitions and does not establish overall improvement.</p>
+      : <p>At least four completed repetitions with sufficient tracking and the selected measurement are needed for a comparison.</p>}
+    {saveStatus === "idle" && <button type="button" className="review-back" onClick={save}>Save practice as a workout</button>}
   </section>;
 }

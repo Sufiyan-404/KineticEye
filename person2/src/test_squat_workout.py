@@ -56,6 +56,10 @@ def test_complete_squat_with_measured_timing_and_form(side, leaning):
     assert rep["duration_seconds"] > rep["eccentric_seconds"] + rep["concentric_seconds"]
     assert rep["estimated_time_under_tension_seconds"] == rep["duration_seconds"]
     assert rep["angle_range_degrees"]["knee_angle"] > 60
+    marker, = report["angle_series"]["boundaries"]
+    assert marker["number"] == 1
+    assert marker["end"] - marker["start"] == pytest.approx(rep["duration_seconds"], abs=.001)
+    assert {point["time"] for point in report["angle_series"]["samples"]} <= {round(time, 3) for time in times}
     assert report["form_score"] is not None
     assert report["bilateral_symmetry"] is None and report["heel_movement"] is None
     if leaning:

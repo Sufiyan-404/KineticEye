@@ -1,3 +1,4 @@
+import type { AngleTimeline } from "./angleTimeline";
 import { uploadFailureMessage } from "./serviceState";
 
 export type Exercise = "pushup" | "squat";
@@ -17,6 +18,7 @@ export interface WorkoutTelemetry {
   primary_joint_range_cv: number | null;
   form_score_change_points: number | null;
   angle_range_degrees: Record<string, number>;
+  angle_series?: AngleTimeline;
   tracking: {coverage: number | null};
   repetitions_omitted: number;
   repetitions: {
@@ -25,6 +27,11 @@ export interface WorkoutTelemetry {
     eccentric_seconds: number | null;
     concentric_seconds: number | null;
     angle_range_degrees: Record<string, number>;
+    minimum_primary_angle_degrees?: number;
+    minimum_hip_angle_degrees?: number;
+    maximum_trunk_angle_degrees?: number;
+    projected_depth_above_knee_ratio?: number;
+    tracking_coverage?: number;
     form_observations: string[];
   }[];
   form_observations: string[];

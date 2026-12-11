@@ -1,3 +1,4 @@
+import { AngleWaveform } from "./AngleWaveform";
 import { useState } from "react";
 import { buildWorkoutReport, exerciseName, filterWorkouts, formGroups, workoutStats } from "../lib/workoutAnalytics";
 import type { WorkoutFilters } from "../lib/workoutAnalytics";
@@ -118,7 +119,7 @@ function WorkoutDetails({record, onDelete}: {record: WorkoutRecord; onDelete: ()
         values={workout.repetitions.map(rep => ({label: `Rep ${rep.number}`, key: String(rep.number), value: rep.duration_seconds}))} />}
       {!workout.repetitions.length && <p>Per-repetition timing is unavailable.</p>}
       {!Object.keys(workout.angle_range_degrees).length && <p>Joint ranges are unavailable.</p>}
-      <p>Joint-angle time series are unavailable. The ranges above summarize measured joint movement.</p>
+      <AngleWaveform workout={workout} />
       {(workout.measurement_limitations ?? []).map(note => <p key={note}>{note}</p>)}
       {report.recommendations.length > 0 && <><h4>Deterministic coaching</h4>
         <ul>{report.recommendations.map(note => <li key={note}>{note}</li>)}</ul></>}

@@ -7,6 +7,7 @@ from math import isfinite, sqrt
 import os
 from statistics import mean
 
+from angle_series import AngleSeries
 from pushup_angle_demo import is_valid_number
 from pushup_tracking import PushupTracker
 from squat_tracking import JOINTS, SquatTracker
@@ -78,6 +79,7 @@ class WorkoutAnalysis:
     def reset(self):
         self.tracker.reset()
         self.samples = deque(maxlen=MAX_SAMPLES)
+        self.series = AngleSeries(self.exercise)
         self.reps = deque(maxlen=MAX_REPS)
         self.early_scores = []
         self.recent_scores = deque(maxlen=3)
@@ -93,8 +95,9 @@ class WorkoutAnalysis:
     def interrupt(self):
         self.tracker.interrupt()
         self.samples.clear()
+        self.series.interrupt()
 
-    def update(self, landmarks, timestamp, frame_index, image_size):
+    def update(self, landmarks, timestamp, frame_index, image_size, *, trusted_time=True):
         result = self.tracker.update(landmarks, timestamp, frame_index, image_size)
         angles, form, posture, _, segment = result
         if self.first_time is None:
@@ -117,8 +120,11 @@ class WorkoutAnalysis:
                     self.angle_ranges[name] = min(low, angle), max(high, angle)
         observations = tuple(form.get("feedback", ())) if posture == "valid_with_observations" else ()
         self.samples.append(Sample(timestamp, angles, form.get("depth_ratio"), observations, eligible))
+        self.series.update(timestamp, angles, eligible, side, trusted_time=trusted_time)
         if segment is not None:
-            self._record_rep(segment, self.tracker.last_rep)
+            timing = self.tracker.last_rep
+            self.series.rep(self.counter.count, timing)
+            self._record_rep(segment, timing)
         return result
 
     def _record_rep(self, segment, timing):
@@ -183,6 +189,8 @@ class WorkoutAnalysis:
             "concentric_seconds": round(concentric, 3) if concentric is not None else None,
             "estimated_time_under_tension_seconds": round(duration, 3), "angle_range_degrees": ranges,
             "minimum_primary_angle_degrees": round(minimum_angle, 2) if minimum_angle is not None else None,
+            "minimum_hip_angle_degrees": round(min(metrics["hip_angle"]), 2) if "hip_angle" in metrics else None,
+            "maximum_trunk_angle_degrees": round(max(metrics["trunk_angle"]), 2) if "trunk_angle" in metrics else None,
             "projected_depth_above_knee_ratio": round(depth, 3) if depth is not None else None,
             "tracking_coverage": round(coverage, 3), "form_score": score,
             "scoring_coverage": round(scoring_coverage, 3) if coverage >= rules.min_coverage else 0.,
@@ -194,14 +202,14 @@ class WorkoutAnalysis:
             if len(self.observations) < 12:
                 self.observations.setdefault(message, None)
 
-    def snapshot(self, *, recent=MAX_REPS):
+    def snapshot(self, *, recent=MAX_REPS, include_angles=True):
         count = self.counter.count
         rules = self.score_rules
         tracking = self.tracked / self.frames if self.frames else None
         scored_fraction = self.scored / count if count else 0.
         score = (round(self.score_total / self.scored, 1) if self.scored
                  and scored_fraction >= rules.min_coverage and tracking >= rules.min_coverage else None)
-        return {
+        result = {
             "schema_version": 1, "exercise": self.exercise, "pose_engine": "mediapipe", "pose_device": "cpu",
             "completed_repetitions": count,
             "session_duration_seconds": round(max(0., self.last_time - self.first_time), 3) if self.frames else None,
@@ -221,6 +229,9 @@ class WorkoutAnalysis:
             "measurement_limitations": ["Side-view 2D projection. Bilateral symmetry and heel motion are unavailable.",
                                         "The heuristic score and any score trend are not clinical or fatigue measures."],
         }
+        if include_angles and (series := self.series.snapshot()) is not None:
+            result["angle_series"] = series
+        return result
 
 
 def _cv(total, squared, count):

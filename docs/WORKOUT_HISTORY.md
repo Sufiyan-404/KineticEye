@@ -17,7 +17,7 @@ History belongs to the current browser profile and site origin, including its po
 
 Overview and trends use completed workouts only. The history list includes explicitly saved partials and lets you filter by exercise, source and inclusive local dates. The dashboard totals measured duration where available and reports the number of known durations. Streaks count consecutive local dates ending today or yesterday. Form series and averages are grouped by exercise and scoring version, and unavailable scores are omitted.
 
-Charts use saved repetitions, duration, available score, tempo variation, joint-range variation and exercise distribution. Individual history details chart measured rep duration. Telemetry v1 contains joint ranges but does not contain joint-angle time series. There is no calorie estimate or physiological fatigue inference. Scores are provisional.
+Charts use saved repetitions, duration, available score, tempo variation, joint-range variation and exercise distribution. Individual history details chart measured rep duration. New finalized sessions can also show measured joint-angle time series, with gaps and captured repetition boundaries. Older records remain readable. [Angle capture and practice](GHOST_TRAINER.md) There is no calorie estimate or physiological fatigue inference. Scores are provisional.
 
 ## Next integrations
 

@@ -1,3 +1,4 @@
+import type { CorrectionArrow, GhostReference, ReferencePhase } from "./ghostTrainer";
 import type { Exercise } from "./analysisApi";
 
 export type Point = {x: number; y: number};
@@ -10,6 +11,7 @@ export type OverlayPose = {
   landmarks: Record<string, Point>;
   angles: Record<string, number | null | undefined>;
   visual_feedback?: VisualFeedback;
+  reference_phase?: ReferencePhase | null;
 };
 
 export const feedbackColors = {
@@ -105,6 +107,7 @@ export function clearOverlay(canvas: HTMLCanvasElement | null) {
 export function drawOverlay(
   canvas: HTMLCanvasElement | null, pose: OverlayPose, exercise: Exercise,
   width: number, height: number, scale: Point, mirrored: boolean,
+  reference?: GhostReference | null, arrow?: CorrectionArrow | null,
 ) {
   if (!canvas) return;
   if (canvas.width !== width) canvas.width = width;
@@ -116,6 +119,20 @@ export function drawOverlay(
   ctx.save();
   ctx.scale(scale.x, scale.y);
   ctx.lineCap = "round";
+  if (reference) {
+    ctx.lineWidth = 5;
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = "#9bd2ff";
+    for (const [from, to] of skeleton) {
+      const start = reference.points[from], end = reference.points[to];
+      if (!start || !end) continue;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
   ctx.lineWidth = 3;
   for (const {start, end, level: rating} of lines) {
     ctx.beginPath();
@@ -153,6 +170,19 @@ export function drawOverlay(
     ctx.strokeText(label, 0, 0);
     ctx.fillText(label, 0, 0);
     ctx.restore();
+  }
+  if (arrow) {
+    const {from, to} = arrow;
+    const sign = Math.sign(to.y - from.y);
+    ctx.strokeStyle = "#f5ca65";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.moveTo(to.x - 5, to.y - sign * 5);
+    ctx.lineTo(to.x, to.y);
+    ctx.lineTo(to.x + 5, to.y - sign * 5);
+    ctx.stroke();
   }
   ctx.restore();
 }

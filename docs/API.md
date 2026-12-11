@@ -58,8 +58,10 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 - Server `analysis` includes `repetitions`, `phase`, three nullable angles, `width`, `height`, `detected` and visible pixel `landmarks`.
 - An optional client `{"type":"frame","id":1}` message immediately before a JPEG associates that positive safe-integer ID with the next frame. Its analysis or frame error echoes `frame_id`. Existing JPEG-only clients can continue to omit metadata.
 - `posture_status` is one of `valid`, `valid_with_observations`, `incorrect_posture`, `insufficient_tracking` or `ambiguous`. `readiness` explains whether the counter is `positioning`, `ready`, `active`, `paused` or `tracking_lost`. `form_observations` supplies rule-based guidance for valid posture with a form deviation. `phase` reports the raw elbow-angle phase.
+- `reference_phase` is optional coaching metadata on a fresh, confidently tracked side view. Values are `start`, `lowering`, `bottom`, `rising`, or null. This does not change the analyzer's phase or repetition rules.
 - Client `{"type":"reset"}` clears the counter and the server replies with `{"type":"reset","repetitions":0}`.
 - Client `{"type":"finish"}` requests the final telemetry snapshot. The server completes any earlier queued frame, sends `{"type":"finished","workout":{…}}`, and closes the socket. This does not send another JPEG or run inference. A session without analyzed frames returns a null analyzed duration.
+- Final live and recorded workout telemetry can include optional `angle_series` v1. Periodic live snapshots omit it. Samples use actual elapsed timestamps with joint values and gap flags. [Angle capture limits](GHOST_TRAINER.md)
 - Errors arrive as `{"type":"error","message":"..."}`. A busy server can close with code 1013. Each connection has a fresh counter.
 - Invalid posture, unavailable required joints, a side switch, a discontinuity in tracked geometry, or a gap over 1.5 seconds clears the incomplete cycle and preserves completed reps. Connection idle timeout is 30 seconds.
 
