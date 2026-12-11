@@ -95,6 +95,12 @@ class HistoricalWorkout(Workout):
     exercise: Exercise
 
 
+class Preferences(StrictModel):
+    goals: list[Goal] = Field(default_factory=list, max_length=6)
+    experience: Literal["beginner", "regular"] | None = None
+    minutes: Literal[5, 10, 15, 20, 30] | None = None
+
+
 class EyeRequest(StrictModel):
     mode: Literal["report", "chat"]
     exercise: Exercise = "pushup"
@@ -102,6 +108,7 @@ class EyeRequest(StrictModel):
     previous: list[Text] = Field(default_factory=list, max_length=2)
     context: Context | None = None
     hostedConsent: bool = False
+    preferences: Preferences | None = None
 
     @model_validator(mode="after")
     def consistent(self):

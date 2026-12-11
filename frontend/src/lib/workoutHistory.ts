@@ -201,5 +201,5 @@ export async function demoProfileKey(email: string) {
 }
 
 export function isWorkoutProfile(value: unknown): value is string {
-  return typeof value === "string" && (value === "guest" || /^[a-f0-9]{64}$/.test(value));
+  return typeof value === "string" && (value === "guest" || /^(?:[a-f0-9]{64}|local-[a-f0-9]{32})$/.test(value));
 }

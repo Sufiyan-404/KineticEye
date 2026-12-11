@@ -1074,3 +1074,30 @@ input::placeholder { color: #566164; }
 .review-workout summary { cursor: pointer; color: #8cefc8; }
 .review-workout li { margin: .5rem 0; }
 .exercise-modal-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+
+/* Browser-local profiles and privacy */
+.local-profile-page { max-width: 760px; margin: 0 auto; padding: clamp(24px, 7vw, 80px) 20px; }
+.local-profile-page h1, .local-settings h1 { overflow-wrap: anywhere; }
+.local-profile-page p, .local-settings p { color: var(--soft); line-height: 1.65; }
+.local-profile-page details, .local-editor, .local-settings .local-privacy {
+  display: block; margin: 20px 0; padding: clamp(14px, 3vw, 26px); border: 1px solid var(--line);
+  background: var(--panel); border-radius: var(--radius);
+}
+.local-profile-page summary { cursor: pointer; }
+.local-profile-page label, .local-editor label { display: grid; gap: 6px; margin-bottom: 10px; color: var(--white); }
+.local-editor fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+.local-editor .local-measurement, .local-editor .local-goals { border: 1px solid var(--line); padding: 12px; margin-bottom: 16px; }
+.local-editor .local-toggles label, .local-editor .local-goals label { display: flex; align-items: center; gap: 8px; }
+.local-editor input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent); }
+.local-editor input[type="number"], .local-profile-page input[type="email"], .local-editor input:not([type]),
+.local-editor select { width: 100%; min-width: 0; }
+.local-actions, .profile-list { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.local-storage-warning { padding: 12px 20px; color: var(--white); background: var(--panel); }
+.dashboard-welcome, .profile-chip b { overflow-wrap: anywhere; }
+@media (max-width: 650px) { .local-editor .split-fields, .local-editor .choice-grid { grid-template-columns: minmax(0, 1fr); } }
+.profile-reduced-motion *, .profile-reduced-motion *::before, .profile-reduced-motion *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important; transition-duration: .01ms !important;
+}
+.profile-reduced-motion :is(.kinetic-cursor-ui, .typing-cursor) { display: none !important; }
+.profile-reduced-motion :is(.reveal, .portal-arrival) { clip-path: none; opacity: 1; transform: none; filter: none; }

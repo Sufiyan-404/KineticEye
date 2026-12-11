@@ -202,3 +202,24 @@ def test_knowledge_identifiers_and_sources_are_bounded():
     output = retrieve("squat", {"trunk"}, "trunk angle")
     assert output[0]["id"] == "squat-trunk"
     assert len(output) == 4 and all(entry["exercise"] != "pushup" for entry in output)
+
+
+def test_profile_preferences_tailor_general_coaching_without_measurements_or_provider():
+    app = create_app()
+    payload = {"mode": "chat", "question": "How can I improve squat technique?", "exercise": "squat"}
+    with TestClient(app) as client:
+        beginner = client.post("/eye/coach", headers=ORIGIN, json={**payload, "preferences": {
+            "experience": "beginner", "goals": ["Improve form"], "minutes": 10,
+        }}).json()
+        regular = client.post("/eye/coach", headers=ORIGIN, json={**payload, "preferences": {
+            "experience": "regular", "goals": ["Stay consistent"], "minutes": 20,
+        }}).json()
+        invalid = client.post("/eye/coach", headers=ORIGIN, json={**payload, "preferences": {
+            "displayName": "Example", "minutes": 500,
+        }})
+    assert beginner["source"] == regular["source"] == "rule_based"
+    assert "measurements are unavailable" in beginner["summary"]
+    assert "slow" in " ".join(beginner["recommendations"])
+    assert "10-minute" in " ".join(beginner["recommendations"])
+    assert "completed-session streak" in " ".join(regular["recommendations"])
+    assert invalid.status_code == 422

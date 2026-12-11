@@ -217,11 +217,11 @@ def reference(entry):
 
 
 def response(summary, entries=(), *, hosted=False, positives=(), observations=(), comparison_text=None,
-             next_focus=None, limitations=()):
+             next_focus=None, limitations=(), practice=()):
     return {
         "source": "hosted_ai" if hosted else "rule_based", "summary": summary,
         "positives": list(positives), "observations": list(observations),
-        "recommendations": [item["guidance"] for item in entries],
+        "recommendations": [item["guidance"] for item in entries] + list(practice),
         "nextFocus": next_focus, "comparison": comparison_text, "limitations": list(limitations),
         "references": [reference(item) for item in entries],
     }
@@ -277,7 +277,31 @@ def render_coaching(request, context, exercise, query, entries, delta, recurring
     return response(summary, entries, hosted=hosted, positives=positives, observations=observations,
                     comparison_text=compare if request.mode == "report" or SCORE_QUESTION.search(query) else None,
                     next_focus=entries[0]["topic"] if entries else None,
-                    limitations=dict.fromkeys(limitations))
+                    limitations=dict.fromkeys(limitations),
+                    practice=practice_guidance(request.preferences or context, recurring))
+
+
+def practice_guidance(preferences, recurring):
+    if not preferences:
+        return []
+    experience = {
+        "beginner": "Start with a few slow, comfortable repetitions. Pause to review one cue before trying again.",
+        "regular": "Keep the camera and pace consistent across sessions. Progress gradually after controlled repetitions.",
+    }.get(preferences.experience)
+    goals = {
+        "Improve form": "Choose a corrective drill for the recurring observation." if recurring else
+                        "Choose one movement cue and review your side-view setup before comparing form.",
+        "Stay consistent": "Pick a repeatable practice slot and check your completed-session streak.",
+        "Track progress": "Save sessions and compare the same exercise, pose engine, device and recording method.",
+        "Build strength": "Choose a comfortable variation and build up gradually as the movement becomes controlled.",
+        "Move more": "Pick one familiar movement for a short, repeatable practice.",
+        "Train at home": "Use a clear space and brace the camera securely at the side.",
+    }
+    goal = next((guide for key, guide in goals.items() if key in preferences.goals), None)
+    minutes = getattr(preferences, "minutes", None)
+    time = (f"Use your {minutes}-minute window for setup, a brief practice, and a review. Stop earlier if needed."
+            if minutes is not None else None)
+    return [note for note in (experience, goal, time) if note]
 
 
 @router.get("/eye/status")

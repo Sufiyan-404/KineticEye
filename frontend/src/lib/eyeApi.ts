@@ -1,5 +1,5 @@
 import { API_BASE, type Exercise } from "./analysisApi";
-import type { buildEyeRequestContext } from "./eyeContext";
+import type { buildEyeRequestContext, eyePreferences } from "./eyeContext";
 
 import { parseEyeAnswer, type EyeAnswer } from "./eyeResponse";
 export type { EyeAnswer } from "./eyeResponse";
@@ -11,12 +11,7 @@ interface EyeRequest {
   previous?: string[];
   context?: ReturnType<typeof buildEyeRequestContext>;
   hostedConsent: boolean;
-}
-
-export async function loadEyeStatus(signal: AbortSignal) {
-  const response = await fetch(`${API_BASE}/eye/status`, {signal, cache: "no-store"});
-  if (!response.ok) return false;
-  return (await response.json())?.hostedAvailable === true;
+  preferences?: ReturnType<typeof eyePreferences>;
 }
 
 export async function askEye(request: EyeRequest, signal: AbortSignal): Promise<EyeAnswer> {

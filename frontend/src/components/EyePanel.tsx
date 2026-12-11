@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Exercise } from "../lib/analysisApi";
-import { askEye, loadEyeStatus, type EyeAnswer } from "../lib/eyeApi";
-import { buildEyeRequestContext, previousQuestions, trainingGoals, type Experience, type TrainingGoal } from "../lib/eyeContext";
+import { askEye, type EyeAnswer } from "../lib/eyeApi";
+import { buildEyeRequestContext, eyePreferences, previousQuestions } from "../lib/eyeContext";
+import type { ProfilePreferences } from "../lib/localProfile";
 import { exerciseName } from "../lib/workoutAnalytics";
 import type { WorkoutRecord } from "../lib/workoutHistory";
 import { WorkoutMetrics } from "./WorkoutMetrics";
@@ -36,15 +37,11 @@ export function EyeAnswerCard({answer, title}: {answer: EyeAnswer; title?: strin
   </article>;
 }
 
-export function EyePanel({records, loading, historyError, onHistory}: {
-  records: WorkoutRecord[]; loading: boolean; historyError: boolean; onHistory: () => void;
+export function EyePanel({records, loading, historyError, onHistory, preferences}: {
+  records: WorkoutRecord[]; loading: boolean; historyError: boolean; onHistory: () => void; preferences: ProfilePreferences;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [exercise, setExercise] = useState<Exercise>("pushup");
-  const [experience, setExperience] = useState<Experience>("");
-  const [goal, setGoal] = useState<TrainingGoal | "">("");
-  const [hosted, setHosted] = useState(false);
-  const [consent, setConsent] = useState(false);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [report, setReport] = useState<EyeAnswer | null>(null);
@@ -54,10 +51,7 @@ export function EyePanel({records, loading, historyError, onHistory}: {
 
   const selected = selectedId === null ? records[0] : records.find(record => record.id === selectedId);
   useEffect(() => {
-    const controller = new AbortController();
-    loadEyeStatus(controller.signal).then(setHosted).catch(() => {});
     return () => {
-      controller.abort();
       pending.current?.abort();
       pending.current = null;
     };
@@ -92,8 +86,8 @@ export function EyePanel({records, loading, historyError, onHistory}: {
     try {
       const answer = await askEye({mode, exercise: selected?.telemetry.exercise ?? exercise,
         question: text, previous: mode === "chat" ? previousQuestions(messages) : [],
-        context: selected ? buildEyeRequestContext(selected, records, experience, goal) : undefined,
-        hostedConsent: hosted && consent}, controller.signal);
+        context: selected ? buildEyeRequestContext(selected, records) : undefined,
+        preferences: eyePreferences(preferences), hostedConsent: false}, controller.signal);
       if (pending.current !== controller || controller.signal.aborted) return;
       if (mode === "report") setReport(answer);
       else if (text) {
@@ -102,7 +96,7 @@ export function EyePanel({records, loading, historyError, onHistory}: {
       }
     } catch {
       if (pending.current === controller) setError(controller.signal.aborted
-        ? "The request timed out. Try again or turn off hosted AI."
+        ? "The request timed out. Try again."
         : "The Eye could not complete the request. Your workout measurements are still available.");
     } finally {
       clearTimeout(timeout);
@@ -132,30 +126,13 @@ export function EyePanel({records, loading, historyError, onHistory}: {
         clearChat();
         setExercise(event.target.value as Exercise);
       }}><option value="pushup">Push-up</option><option value="squat">Squat</option></select></label>}
-      {selected && <>
-        <label>Experience<select value={experience} onChange={event => {
-          setExperience(event.target.value as Experience);
-          setReport(null);
-        }} disabled={waiting !== null}><option value="">Optional</option>
-          <option value="beginner">Beginner</option><option value="regular">Regular practice</option></select></label>
-        <label>Training goal<select value={goal} onChange={event => {
-          setGoal(event.target.value as TrainingGoal | "");
-          setReport(null);
-        }} disabled={waiting !== null}><option value="">Optional</option>
-          {trainingGoals.map(value => <option key={value}>{value}</option>)}</select></label>
-      </>}
+      {(preferences.experience || preferences.goals.length > 0 || preferences.minutes !== null) &&
+        <p>Using your saved training preferences.</p>}
       {loading && <p role="status">Loading workout history…</p>}
       {historyError && <p role="alert">Workout history is unavailable. General coaching is still available.</p>}
       {!loading && !historyError && !records.length && <p>No saved workouts yet. Ask a general exercise question.</p>}
-      <p>{hosted ? "Rule-based coaching is the default." : "Rule-based coaching · Hosted AI is unavailable."}</p>
-      {hosted && <label className="eye-consent">
-        <input type="checkbox" checked={consent} onChange={event => {
-          if (!event.target.checked) cancel();
-          setConsent(event.target.checked);
-        }} />
-        Allow Groq to process my question, recent questions and the selected workout’s bounded measurements and comparable history.
-      </label>}
-      {hosted && <small>Keep names and contact details out of chat. No video, landmarks or profile identifiers are sent.</small>}
+      <p>Rule-based coaching · Hosted AI is off.</p>
+      <small>Keep names and contact details out of chat.</small>
     </section>
     {waiting && <p role="status">Preparing {waiting === "report" ? "your report" : "a reply"}…{" "}
       <button type="button" className="review-back" onClick={cancel}>Cancel</button></p>}

@@ -46,3 +46,11 @@ export function buildEyeRequestContext(current: WorkoutRecord, history: WorkoutR
 export function previousQuestions(messages: readonly {question: string}[]) {
   return messages.slice(-2).map(({question}) => question.trim().slice(0, 360)).filter(Boolean);
 }
+
+export function eyePreferences(profile: {experience: Experience; goals: TrainingGoal[]; minutes: number | null}) {
+  return {
+    experience: profile.experience || null,
+    goals: trainingGoals.filter(goal => profile.goals.includes(goal)),
+    minutes: profile.minutes,
+  };
+}

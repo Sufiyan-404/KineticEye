@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { LiveSpeech, localVoices } from "../lib/liveSpeech";
 
-export function useLiveVoice() {
+export function useLiveVoice(initialEnabled = false) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [available, setAvailable] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [voiceId, setVoiceId] = useState("");
   const [rate, setRate] = useState(1);
   const enabledRef = useRef(false);
+  const requested = useRef(initialEnabled);
   const voiceRef = useRef<SpeechSynthesisVoice | undefined>(undefined);
   const rateRef = useRef(1);
   const synthesis = useRef<SpeechSynthesis | undefined>(undefined);
@@ -46,11 +47,9 @@ export function useLiveVoice() {
       voiceRef.current = next.find(voice => voice.voiceURI === voiceRef.current?.voiceURI) ??
         next.find(voice => voice.lang.toLowerCase().startsWith("en")) ?? next[0];
       setVoiceId(voiceRef.current?.voiceURI ?? "");
-      if (!voiceRef.current) {
-        enabledRef.current = false;
-        setEnabled(false);
-        queue.clear();
-      }
+      enabledRef.current = requested.current && !!voiceRef.current;
+      setEnabled(enabledRef.current);
+      if (!enabledRef.current) queue.clear();
     };
     update();
     engine.addEventListener("voiceschanged", update);
@@ -64,6 +63,7 @@ export function useLiveVoice() {
   return {
     available, voices, enabled, voiceId, rate, queue,
     toggle: (next: boolean) => {
+      requested.current = next;
       enabledRef.current = next && !!voiceRef.current;
       setEnabled(enabledRef.current);
       if (!enabledRef.current) queue.clear();

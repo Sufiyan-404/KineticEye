@@ -44,8 +44,8 @@ const READOUT_INTERVAL_MS = 250;
 
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
-export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cameraDeviceId}: {
-  cameraDeviceId?: string;
+export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cameraDeviceId, initialGhost = false, initialVoice = false, beginner = false}: {
+  cameraDeviceId?: string; initialGhost?: boolean; initialVoice?: boolean; beginner?: boolean;
   saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
@@ -58,8 +58,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
   const selectedDrill = practiceDrills[exercise].find(drill => drill.id === drillId) ?? null;
   const activeDrill = useRef<PracticeDrill | null>(null);
   const [practiceSummary, setPracticeSummary] = useState<{drill: PracticeDrill; record: WorkoutRecord} | null>(null);
-  const [showGhost, setShowGhost] = useState(false);
-  const ghostEnabled = useRef(false);
+  const [showGhost, setShowGhost] = useState(initialGhost);
+  const ghostEnabled = useRef(initialGhost);
   const [showCorrections, setShowCorrections] = useState(false);
   const correctionsEnabled = useRef(false);
   const [unsaved, setUnsaved] = useState("");
@@ -86,7 +86,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
   const [analysis, setAnalysis] = useState<Readout | null>(null);
   const [mirrored, setMirrored] = useState(false);
   const mirror = useRef(false);
-  const voice = useLiveVoice();
+  const voice = useLiveVoice(initialVoice);
   const voiceQueue = voice.queue;
 
   const stop = useCallback((reason: "cancelled" | "failed" = "cancelled") => {
@@ -565,6 +565,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     </div>
     <fieldset className="live-coaching-controls">
       <legend>Session focus</legend>
+      {beginner && <p>Try a few slow repetitions first. If a saved workout identifies a recurring issue, choose its matching corrective drill.</p>}
       <label>Corrective practice <select value={drillId} disabled={running} onChange={event => setDrillId(event.target.value)}>
         <option value="">Regular workout</option>
         {practiceDrills[exercise].map(drill => <option key={drill.id} value={drill.id}>{drill.label}</option>)}
