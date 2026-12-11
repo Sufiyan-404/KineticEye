@@ -1,3 +1,4 @@
+import { usableForFeedback } from "./measurementQuality.ts";
 import type { Exercise } from "./analysisApi";
 import type { OverlayPose, Point } from "./liveOverlay";
 
@@ -35,7 +36,7 @@ export function ghostReference(pose: OverlayPose, exercise: Exercise, fresh: boo
   settings = referenceSettings): GhostReference | null {
   const phase = pose.reference_phase;
   const side = pose.visual_feedback?.side;
-  if (!fresh || !phase || !referencePhases.includes(phase) || (side !== "left" && side !== "right")) return null;
+  if (!fresh || !usableForFeedback(pose.measurement_confidence) || !phase || !referencePhases.includes(phase) || (side !== "left" && side !== "right")) return null;
   const get = (joint: string) => pose.landmarks[`${side}_${joint}`];
   const shoulder = get("shoulder"), hip = get("hip"), knee = get("knee"), ankle = get("ankle");
   if (!inside(shoulder, pose) || !inside(hip, pose) || !inside(knee, pose) || !inside(ankle, pose)) return null;
@@ -78,7 +79,7 @@ export function ghostReference(pose: OverlayPose, exercise: Exercise, fresh: boo
 export function alignmentArrow(pose: OverlayPose, exercise: Exercise, fresh: boolean): CorrectionArrow | null {
   const side = pose.visual_feedback?.side;
   const rating = pose.visual_feedback?.ratings.hip_angle;
-  if (!fresh || exercise !== "pushup" || !pose.reference_phase || !side ||
+  if (!fresh || !usableForFeedback(pose.measurement_confidence) || exercise !== "pushup" || !pose.reference_phase || !side ||
       !rating || rating.level === "within" || !Number.isFinite(pose.angles.hip_angle)) return null;
   const shoulder = pose.landmarks[`${side}_shoulder`], hip = pose.landmarks[`${side}_hip`],
     ankle = pose.landmarks[`${side}_ankle`];

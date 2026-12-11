@@ -8,9 +8,7 @@ export function AngleWaveform({workout}: {workout: WorkoutTelemetry}) {
   const timeline = workout.angle_series;
   if (!timeline) return <p>Joint-angle time series are unavailable for this workout.</p>;
   const {samples, boundaries} = timeline;
-  if (!samples.length || !samples.some(point => point.valid)) {
-    return <p>Joint-angle time series are unavailable because no sampled frame had valid measurements.</p>;
-  }
+  if (!samples.length) return <p>Joint-angle time series contain no sampled timestamps.</p>;
   const runs = angleRuns(samples, joint);
   const start = samples[0].time;
   const end = samples[samples.length - 1].time;
@@ -22,8 +20,12 @@ export function AngleWaveform({workout}: {workout: WorkoutTelemetry}) {
     <label>Joint <select value={joint} onChange={event => setJoint(event.target.value as AngleJoint)}>
       {keys.map(key => <option key={key} value={key}>{angleNames[key]}</option>)}
     </select></label>
-    <p>Side-view estimates, sampled up to {timeline.sample_hz} Hz. Breaks indicate missing measurements or lost continuity.
-      {timeline.truncated && " This chart shows the latest retained window."}</p>
+    <p>Side-view estimates up to {timeline.sample_hz} Hz. Showing {start.toFixed(2)}–{end.toFixed(2)} s from the first sampled timestamp.
+      {" "}{samples.filter(point => point.valid && point.angles[joint] !== undefined).length} of {samples.length} samples have this angle.
+      {" "}Breaks indicate missing measurements or lost continuity.</p>
+    {timeline.truncated && <p>Latest retained window. {timeline.evicted_samples
+      ? `${timeline.evicted_samples} earlier samples were discarded.` : "Earlier samples were discarded."}</p>}
+    {timeline.boundaries_truncated && <p>Some repetition markers in this window were discarded after reaching the marker limit.</p>}
     {runs.length ? <>
       <svg role="img" aria-label={`${angleNames[joint]} degrees versus elapsed time. Dashed markers indicate captured repetition boundaries.`}
         viewBox="0 0 720 248" width="100%" style={{maxWidth: 760, color: "#a7beb3"}}>

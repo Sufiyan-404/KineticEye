@@ -1,3 +1,4 @@
+import { usableForFeedback, type MeasurementConfidence } from "./measurementQuality.ts";
 import type { CorrectionArrow, GhostReference, ReferencePhase } from "./ghostTrainer";
 import type { Exercise } from "./analysisApi";
 
@@ -12,6 +13,7 @@ export type OverlayPose = {
   angles: Record<string, number | null | undefined>;
   visual_feedback?: VisualFeedback;
   reference_phase?: ReferencePhase | null;
+  measurement_confidence?: MeasurementConfidence;
 };
 
 export const feedbackColors = {
@@ -65,7 +67,7 @@ const arcJoints = {
 export function overlayPlan(pose: OverlayPose, exercise: Exercise) {
   const lines: {start: Point; end: Point; level: Level}[] = [];
   const joints: {point: Point; level: Level}[] = [];
-  const feedback = pose.visual_feedback;
+  const feedback = usableForFeedback(pose.measurement_confidence) ? pose.visual_feedback : undefined;
   const segments: Record<string, string[] | undefined> = segmentMetrics[exercise];
   const metrics: Record<string, string[] | undefined> = jointMetrics[exercise];
   for (const side of ["left", "right"]) {

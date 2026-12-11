@@ -1,3 +1,4 @@
+import { confidenceText, usableForFeedback, type MeasurementConfidence } from "../lib/measurementQuality";
 import { alignmentArrow, ghostReference } from "../lib/ghostTrainer";
 import { practiceComparison, practiceDrills, shouldSaveWorkout, suggestedPractice, type PracticeDrill } from "../lib/correctivePractice";
 import type { WorkoutRecord } from "../lib/workoutHistory";
@@ -26,12 +27,14 @@ type Analysis = OverlayPose & {
   workout?: WorkoutTelemetry;
   posture_status?: string;
   readiness?: string;
+  server_timing_ms?: {inference: number; processing: number};
 };
 
 type Readout = Pick<Analysis, "repetitions" | "phase" | "angles" | "detected"> & {
   guidance: Guidance;
   observations: string[];
   targeted: string | null;
+  confidence?: MeasurementConfidence;
 };
 
 const LIVE_URL = `${API_BASE.replace(/^http/, "ws")}/ws/live`;
@@ -203,7 +206,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       if (import.meta.env.DEV) {
         console.debug("[KineticEye live] start to camera playback (ms)", performance.now() - startedAt);
       }
-      const ws = new WebSocket(exercise === "squat" ? `${LIVE_URL}?exercise=squat` : LIVE_URL);
+      const url = new URL(LIVE_URL, window.location.href);
+      if (exercise === "squat") url.searchParams.set("exercise", exercise);
+      if (import.meta.env.DEV) url.searchParams.set("timing", "1");
+      const ws = new WebSocket(url);
       socket.current = ws;
       pending.current = performance.now();
       setStatus("Connecting to pose engine…");
@@ -301,8 +307,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
           if (rawGuidance === "waiting" && hadPose) rawGuidance = "lost";
           const working = rawGuidance === "ready" || rawGuidance === "active";
           const stable = guidance.update(rawGuidance, receivedAt, working ? 380 : 220);
-          const correction = working ? strongestCorrection(report.visual_feedback) : null;
-          const targeted = practice ? report.visual_feedback?.ratings[practice.signal] : correction?.rating;
+          const confident = fresh && usableForFeedback(report.measurement_confidence);
+          const correction = working && confident ? strongestCorrection(report.visual_feedback) : null;
+          const targeted = practice && confident ? report.visual_feedback?.ratings[practice.signal] : correction?.rating;
           const target = working && fresh && (correctionsEnabled.current || practice) && targeted &&
             targeted.level !== "within" ? practice?.signal ?? correction?.key ?? null : null;
           if (!target) visualCue = new StableSignal<string | null>(null);
@@ -322,14 +329,15 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
               lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== stable ||
               lastReadout.targeted !== cueText) {
             if (report.workout) setWorkout(report.workout);
-            const observations = fresh ? [...new Set(
+            const observations = confident ? [...new Set(
               Object.values(report.visual_feedback?.ratings ?? {}).flatMap(rating => (
                 rating && rating.level !== "within"
                   ? [`${rating.level === "significant" ? "Significant" : "Moderate"}: ${rating.text}`] : []
               )),
             )].slice(0, 3) : [];
             lastReadout = {repetitions: report.repetitions, phase: fresh ? report.phase : "—",
-              detected: fresh && report.detected, angles: fresh ? report.angles : {}, guidance: stable, observations, targeted: cueText};
+              detected: fresh && report.detected, angles: confident ? report.angles : {}, guidance: stable, observations,
+              targeted: cueText, confidence: fresh ? report.measurement_confidence : undefined};
             lastReadoutAt = receivedAt;
             setAnalysis(lastReadout);
           }
@@ -345,8 +353,11 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
             overlayTimer.current = window.setTimeout(() => {
               clearOverlay(canvas.current);
               visualCue = new StableSignal<string | null>(null);
-              setAnalysis(previous => previous?.targeted ? {...previous, targeted: null} : previous);
-              if (lastReadout?.targeted) lastReadout = {...lastReadout, targeted: null};
+              setAnalysis(previous => previous?.confidence || previous?.targeted
+                ? {...previous, targeted: null, confidence: undefined, angles: {}, observations: []} : previous);
+              if (lastReadout?.confidence || lastReadout?.targeted) {
+                lastReadout = {...lastReadout, targeted: null, confidence: undefined, angles: {}, observations: []};
+              }
               voiceQueue.discard("form");
               voiceQueue.discard("ready");
               voiceQueue.discard("tracking");
@@ -369,6 +380,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
               console.debug("[KineticEye live] frame timing", {
                 captureAndEncodingMs: sent.at - capturedAt,
                 roundTripMs: receivedAt - sent.at,
+                serverInferenceMs: report.server_timing_ms?.inference,
+                serverProcessingMs: report.server_timing_ms?.processing,
+                roundTripOutsideProcessingMs: report.server_timing_ms
+                  ? Math.max(0, receivedAt - sent.at - report.server_timing_ms.processing) : undefined,
                 captureToOverlayDrawMs: drewPose ? overlayDrawnAt - capturedAt : undefined,
                 skeletonAgeMs: receivedAt - capturedAt,
                 overlayDrawn: drewPose,
@@ -581,6 +596,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     <p role="status" className="live-help">{status}</p>
     {showGhost && <p className="live-help">The illustrative reference appears when the relevant joints and side-view phase are reliable.</p>}
     {running && analysis && <p role="status" className="live-help">{guidanceText(analysis.guidance, details.joints, details.ready)}</p>}
+    {running && analysis?.confidence && <p className="live-help">{confidenceText[analysis.confidence]}</p>}
     {running && (analysis?.observations.length ?? 0) > 0 &&
       <p className="live-help">{analysis?.observations.join(" ")}</p>}
     {running && (showCorrections || selectedDrill) && analysis?.targeted &&

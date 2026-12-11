@@ -1,3 +1,4 @@
+import { cleanMovementQuality } from "./measurementQuality.ts";
 import { cleanAngleTimeline } from "./angleTimeline.ts";
 import type { AnalysisResult, Exercise, WorkoutTelemetry } from "./analysisApi";
 
@@ -80,6 +81,8 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
       });
     }
   }
+  const quality = cleanMovementQuality(data.movement_quality, reps);
+  const eligibleCoverage = number(fields(data.tracking).eligible_coverage, 1);
   const timeline = cleanAngleTimeline(data.angle_series, data.exercise, reps);
   const engine = typeof data.pose_engine === "string" && /^[\w.-]{1,40}$/.test(data.pose_engine) ? data.pose_engine : null;
   const device = typeof data.pose_device === "string" && /^[\w.:-]{1,40}$/.test(data.pose_device) ? data.pose_device : null;
@@ -93,7 +96,10 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
     tempo_cv: number(data.tempo_cv),
     primary_joint_range_cv: number(data.primary_joint_range_cv),
     form_score_change_points: number(data.form_score_change_points, 100, -100),
-    tracking: {coverage: number(fields(data.tracking).coverage, 1)},
+    tracking: {coverage: number(fields(data.tracking).coverage, 1),
+      ...(eligibleCoverage !== null ? {eligible_coverage: eligibleCoverage} : {})},
+    ...(quality ? {movement_quality: quality} : {}),
+    ...(data.bilateral_status === "unsupported_side_view" ? {bilateral_status: data.bilateral_status} : {}),
     repetitions: repetitions.sort((a, b) => a.number - b.number),
     repetitions_omitted: reps - repetitions.length,
     angle_range_degrees: angles(data.angle_range_degrees),

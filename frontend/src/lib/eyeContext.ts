@@ -26,6 +26,8 @@ export function buildEyeRequestContext(current: WorkoutRecord, history: WorkoutR
       engine: ["mediapipe", "yolo"].includes(telemetry.pose_engine ?? "") ? telemetry.pose_engine : null,
       device: ["cpu", "cuda", "mps", "openvino"].includes(telemetry.pose_device ?? "") ? telemetry.pose_device : null,
       scoreChangePoints: telemetry.form_score_change_points,
+      ...(telemetry.movement_quality ? {qualityTrend: telemetry.movement_quality.trend_status} : {}),
+      ...(telemetry.tracking.eligible_coverage != null ? {eligibleCoverage: telemetry.tracking.eligible_coverage} : {}),
       observations: [...new Set([...observations, ...telemetry.repetitions.slice(-8).flatMap(rep => rep.form_observations)]
         .map(text => observed.get(text)).filter(code => code !== undefined))].slice(0, 10),
       reps: telemetry.repetitions.slice(-8).map(rep => ({

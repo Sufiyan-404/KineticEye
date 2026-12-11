@@ -55,6 +55,8 @@ class Workout(StrictModel):
     analyzedSeconds: Seconds | None = None
     estimatedTensionSeconds: Seconds | None = None
     score: Annotated[float, Field(ge=0, le=100)] | None = None
+    qualityTrend: Literal["available", "insufficient_repetitions", "incomparable_measurements"] | None = None
+    eligibleCoverage: Ratio | None = None
     scoreChangePoints: Annotated[float, Field(ge=-100, le=100)] | None = None
     scoringCoverage: Ratio | None = None
     trackingCoverage: Ratio | None = None
@@ -154,7 +156,7 @@ def observation_codes(context):
         codes.add("camera")
     if not current.repetitions:
         codes.add("cycle")
-    if current.scoreChangePoints is not None and current.scoreChangePoints < 0:
+    if current.qualityTrend == "available" and current.scoreChangePoints is not None and current.scoreChangePoints < 0:
         codes.add("degradation")
     if current.score is None:
         codes.add("score")

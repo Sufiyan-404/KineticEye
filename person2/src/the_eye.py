@@ -250,8 +250,16 @@ def render_coaching(request, context, exercise, query, entries, delta, recurring
         if not current.repetitions and COUNT_QUESTION.search(query):
             summary += " Tracking loss, an unsupported start position, or an incomplete cycle can prevent counting."
         observations.extend(OBSERVATIONS[code] for code in dict.fromkeys(current.observations))
-        if current.scoreChangePoints is not None and current.scoreChangePoints < 0:
-            observations.append("The provisional score was lower in later measured repetitions. This does not establish physiological fatigue.")
+        if current.eligibleCoverage is not None and current.eligibleCoverage < .6:
+            limitations.append("Workout geometry was scorable in a limited share of the analyzed frames.")
+        if current.qualityTrend == "incomparable_measurements":
+            limitations.append("The early and late repetitions did not have comparable measurements for a form trend.")
+        elif current.scoreChangePoints is not None and current.scoreChangePoints < 0:
+            if current.qualityTrend == "available":
+                observations.append("The provisional score was lower in later comparable repetitions.")
+            else:
+                observations.append("An older provisional score change was recorded without comparable coverage evidence.")
+            observations.append("A measured score change does not establish physiological fatigue.")
         if recurring:
             observations.append("Recurring in saved workouts: " + ", ".join(OBSERVATIONS[code] for code in recurring) + ".")
         if delta is None:

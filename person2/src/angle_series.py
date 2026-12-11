@@ -33,7 +33,8 @@ class AngleSeries:
         self.last_untrusted = float("-inf")
         self.side = None
         self.breaks = set()
-        self.truncated = False
+        self.evicted_samples = 0
+        self.last_evicted_boundary_end = -1
 
     def interrupt(self):
         self.breaks.update(self.keys)
@@ -61,14 +62,20 @@ class AngleSeries:
         entry = {"time": round(timestamp - self.origin, 3), "valid": bool(measured), "angles": measured}
         if self.breaks:
             entry["breaks"] = [key for key in self.keys if key in self.breaks]
-        self.truncated |= len(self.samples) == self.samples.maxlen
+        if len(self.samples) == self.samples.maxlen:
+            self.evicted_samples += 1
         self.samples.append(entry)
         self.last_sample = timestamp
         self.breaks.clear()
 
+    def has_trusted_timing(self, start, end):
+        return self.origin is not None and self.origin <= start < end and self.last_untrusted < start
+
     def rep(self, number, timing):
         start, _, _, end = timing
-        if self.origin is not None and self.origin <= start < end and self.last_untrusted < start:
+        if self.has_trusted_timing(start, end):
+            if len(self.repetitions) == self.repetitions.maxlen:
+                self.last_evicted_boundary_end = self.repetitions[0]["end"]
             self.repetitions.append({"number": number, "start": round(start - self.origin, 3),
                                      "end": round(end - self.origin, 3)})
 
@@ -77,5 +84,10 @@ class AngleSeries:
             return None
         window_start = self.samples[0]["time"]
         window_end = self.samples[-1]["time"]
-        return {"version": 1, "sample_hz": self.hz, "truncated": self.truncated, "samples": list(self.samples),
-                "boundaries": [rep for rep in self.repetitions if rep["end"] >= window_start and rep["start"] <= window_end]}
+        return {
+            "version": 1, "sample_hz": self.hz, "truncated": self.evicted_samples > 0,
+            "evicted_samples": self.evicted_samples,
+            "boundaries_truncated": self.last_evicted_boundary_end >= window_start,
+            "samples": list(self.samples),
+            "boundaries": [rep for rep in self.repetitions if rep["end"] >= window_start and rep["start"] <= window_end],
+        }

@@ -70,3 +70,9 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 - `GET /eye/status` returns `hostedAvailable` without configuration details or secrets.
 - `POST /eye/coach` accepts `mode` (`report` or `chat`), an exercise, a bounded optional telemetry v1 context, and optional `hostedConsent` (default false). Chat requires a question and accepts up to two preceding questions. Reports do not accept questions. Unrecognized request fields return 422. Bodies over 24,000 bytes return 413.
 - Responses contain a summary, positives, observations, recommendations, optional next focus and comparison, measurement limitations, and vetted references. `source` is `rule_based` or `hosted_ai`. The latter indicates model-selected cues. The app renders measured facts in either case. [Configuration, limits, and validation](THE_EYE.md)
+
+## Tracking diagnostics and confidence
+
+- Live `measurement_confidence` describes whether a frame is reliable, provisional, missing landmarks, low-confidence, unsupported, or an incomplete cycle. The repetition counter continues to use the existing posture and readiness fields.
+- Optional WebSocket query `timing=1` returns `server_timing_ms` with inference and total processing time. Standard production requests omit it.
+- Finalized telemetry may add `tracking.eligible_coverage`, `movement_quality` and `bilateral_status`. New angle-series metadata counts evicted samples and flags truncated markers. Older stored records remain readable. [Measurement definitions and benchmark](MEASUREMENT_RELIABILITY.md)

@@ -10,7 +10,8 @@ export const angleNames: Record<AngleJoint, string> = {
 };
 export type AnglePoint = {time: number; valid: boolean; angles: Partial<Record<AngleJoint, number>>; breaks?: AngleJoint[]};
 export type AngleBoundary = {number: number; start: number; end: number};
-export type AngleTimeline = {version: 1; sample_hz: number; truncated: boolean; samples: AnglePoint[]; boundaries: AngleBoundary[]};
+export type AngleTimeline = {version: 1; sample_hz: number; truncated: boolean; samples: AnglePoint[]; boundaries: AngleBoundary[];
+  evicted_samples?: number; boundaries_truncated?: boolean};
 export const MAX_ANGLE_POINTS = 900;
 const value = (input: unknown, upper: number): input is number =>
   typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= upper;
@@ -38,7 +39,10 @@ export function cleanAngleTimeline(input: unknown, exercise: Exercise, repetitio
     value(boundary.start, 86400) && value(boundary.end, 86400) && boundary.end > boundary.start
       ? [{number: boundary.number, start: boundary.start, end: boundary.end}] : []) : [];
   return {version: 1, sample_hz: data.sample_hz, truncated: data.truncated === true || data.samples.length > MAX_ANGLE_POINTS,
-    samples, boundaries};
+    samples, boundaries,
+    ...(Number.isSafeInteger(data.evicted_samples) && (data.evicted_samples ?? 0) >= 0
+      ? {evicted_samples: data.evicted_samples} : {}),
+    ...(data.boundaries_truncated === true ? {boundaries_truncated: true} : {})};
 }
 
 export function angleRuns(samples: AnglePoint[], joint: AngleJoint) {

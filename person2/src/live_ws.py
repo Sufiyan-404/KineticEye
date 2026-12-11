@@ -6,6 +6,7 @@ from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
+from measurement_quality import frame_confidence
 from live_visual_feedback import reference_phase, visual_feedback
 from workout_telemetry import EXERCISES, WorkoutAnalysis
 
@@ -21,6 +22,7 @@ class Session:
         self.last_snapshot_at = None
         self.frame_index = 0
         self.frame_size = None
+        self.debug_timing = False
         self.detector = create_person1_detector(static_image_mode=False, model_complexity=1,
             smooth_landmarks=True, min_detection_confidence=0.5, min_tracking_confidence=0.5)
 
@@ -29,6 +31,7 @@ class Session:
         import numpy as np
         from pose_adapter import pose_data_to_landmarks
         received_at = monotonic()
+        processing_started = perf_counter() if self.debug_timing else None
         frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError('Could not decode camera frame')
@@ -40,7 +43,8 @@ class Session:
         self.frame_size = (w, h)
         inference_started = perf_counter()
         _, pose_data = self.detector.detect_pose(frame, draw=False)
-        logger.debug("Live MediaPipe detector call %.1f ms", (perf_counter() - inference_started) * 1000)
+        inference_ended = perf_counter()
+        logger.debug("Live MediaPipe detector call %.1f ms", (inference_ended - inference_started) * 1000)
         landmarks = pose_data_to_landmarks(pose_data)
         started = perf_counter()
         angles, analysis, posture, readiness, segment = self.tracker.update(
@@ -57,6 +61,8 @@ class Session:
                 'exercise': self.tracker.exercise,
                 'repetitions': self.tracker.counter.count, 'phase': str(phase),
                 'posture_status': posture, 'readiness': readiness,
+                'measurement_confidence': frame_confidence(self.tracker.exercise, self.tracker.tracker.side,
+                                                           landmarks, posture, readiness, phase),
                 'visual_feedback': visual_feedback(self.tracker, angles, analysis, posture, readiness),
                 'reference_phase': reference_phase(self.tracker, landmarks, phase, posture, readiness),
                 'form_observations': analysis['feedback'] if posture == 'valid_with_observations' else [],
@@ -65,6 +71,11 @@ class Session:
         if segment is not None or self.last_snapshot_at is None or received_at - self.last_snapshot_at >= 1:
             self.last_snapshot_at = received_at
             reply["workout"] = self.tracker.snapshot(recent=5, include_angles=False)
+        if processing_started is not None:
+            reply["server_timing_ms"] = {
+                "inference": round((inference_ended - inference_started) * 1000, 2),
+                "processing": round((perf_counter() - processing_started) * 1000, 2),
+            }
         return reply
 
     def reset(self):
@@ -100,6 +111,7 @@ async def live(websocket: WebSocket):
         await websocket.accept()
         initialization_started = perf_counter()
         session = await run_in_threadpool(Session, exercise)
+        session.debug_timing = websocket.query_params.get("timing") == "1"
         logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
         await websocket.send_json({'type': 'ready', 'repetitions': 0})
         frame_id = None

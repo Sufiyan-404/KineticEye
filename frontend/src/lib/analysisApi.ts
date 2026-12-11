@@ -1,3 +1,4 @@
+import type { MovementQuality } from "./measurementQuality";
 import type { AngleTimeline } from "./angleTimeline";
 import { uploadFailureMessage } from "./serviceState";
 
@@ -19,7 +20,9 @@ export interface WorkoutTelemetry {
   form_score_change_points: number | null;
   angle_range_degrees: Record<string, number>;
   angle_series?: AngleTimeline;
-  tracking: {coverage: number | null};
+  tracking: {coverage: number | null; eligible_coverage?: number | null};
+  movement_quality?: MovementQuality;
+  bilateral_status?: "unsupported_side_view";
   repetitions_omitted: number;
   repetitions: {
     number: number;

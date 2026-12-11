@@ -5,9 +5,9 @@ from dataclasses import dataclass
 import json
 from math import isfinite, sqrt
 import os
-from statistics import mean
 
 from angle_series import AngleSeries
+from measurement_quality import MovementQuality, RELIABLE_VISIBILITY, RepEvidence, SIDE_VIEW_ONLY
 from pushup_angle_demo import is_valid_number
 from pushup_tracking import PushupTracker
 from squat_tracking import JOINTS, SquatTracker
@@ -81,8 +81,7 @@ class WorkoutAnalysis:
         self.samples = deque(maxlen=MAX_SAMPLES)
         self.series = AngleSeries(self.exercise)
         self.reps = deque(maxlen=MAX_REPS)
-        self.early_scores = []
-        self.recent_scores = deque(maxlen=3)
+        self.quality = MovementQuality()
         self.angle_ranges = {}
         self.observations = {}
         self.frames = self.tracked = self.eligible = self.scored = 0
@@ -120,7 +119,10 @@ class WorkoutAnalysis:
                     self.angle_ranges[name] = min(low, angle), max(high, angle)
         observations = tuple(form.get("feedback", ())) if posture == "valid_with_observations" else ()
         self.samples.append(Sample(timestamp, angles, form.get("depth_ratio"), observations, eligible))
-        self.series.update(timestamp, angles, eligible, side, trusted_time=trusted_time)
+        reliable_series = eligible and all(
+            is_valid_number(value) and value >= RELIABLE_VISIBILITY for value in visibility
+        )
+        self.series.update(timestamp, angles, reliable_series, side, trusted_time=trusted_time)
         if segment is not None:
             timing = self.tracker.last_rep
             self.series.rep(self.counter.count, timing)
@@ -171,9 +173,6 @@ class WorkoutAnalysis:
                               if value is not None) / available, 1)
             self.scored += 1
             self.score_total += score
-            if len(self.early_scores) < 3:
-                self.early_scores.append(score)
-            self.recent_scores.append(score)
         self.component_coverage += scoring_coverage if coverage >= rules.min_coverage else 0.
         self.duration_total += duration
         self.duration_squared += duration**2
@@ -183,14 +182,21 @@ class WorkoutAnalysis:
             self.rom_count += 1
             self.rom_total += primary_rom
             self.rom_squared += primary_rom**2
+        minimum_hip = min(metrics.get("hip_angle", ()), default=None)
+        maximum_trunk = max(metrics.get("trunk_angle", ()), default=None)
+        evidence = RepEvidence(score, coverage, tuple(key for key, value in components.items() if value is not None),
+                               self.tracker.side, self.series.has_trusted_timing(start, end))
+        self.quality.record(evidence, duration=duration, lowering=eccentric, rising=concentric,
+                            depth=depth if self.exercise == "squat" else minimum_angle,
+                            trunk=maximum_trunk if self.exercise == "squat" else minimum_hip)
         self.reps.append({
             "number": self.counter.count, "start_frame": segment[0], "end_frame": segment[1],
             "duration_seconds": round(duration, 3), "eccentric_seconds": round(eccentric, 3),
             "concentric_seconds": round(concentric, 3) if concentric is not None else None,
             "estimated_time_under_tension_seconds": round(duration, 3), "angle_range_degrees": ranges,
             "minimum_primary_angle_degrees": round(minimum_angle, 2) if minimum_angle is not None else None,
-            "minimum_hip_angle_degrees": round(min(metrics["hip_angle"]), 2) if "hip_angle" in metrics else None,
-            "maximum_trunk_angle_degrees": round(max(metrics["trunk_angle"]), 2) if "trunk_angle" in metrics else None,
+            "minimum_hip_angle_degrees": round(minimum_hip, 2) if minimum_hip is not None else None,
+            "maximum_trunk_angle_degrees": round(maximum_trunk, 2) if maximum_trunk is not None else None,
             "projected_depth_above_knee_ratio": round(depth, 3) if depth is not None else None,
             "tracking_coverage": round(coverage, 3), "form_score": score,
             "scoring_coverage": round(scoring_coverage, 3) if coverage >= rules.min_coverage else 0.,
@@ -209,6 +215,7 @@ class WorkoutAnalysis:
         scored_fraction = self.scored / count if count else 0.
         score = (round(self.score_total / self.scored, 1) if self.scored
                  and scored_fraction >= rules.min_coverage and tracking >= rules.min_coverage else None)
+        quality = self.quality.snapshot(count, score)
         result = {
             "schema_version": 1, "exercise": self.exercise, "pose_engine": "mediapipe", "pose_device": "cpu",
             "completed_repetitions": count,
@@ -220,12 +227,14 @@ class WorkoutAnalysis:
             "scoring_coverage": round(self.component_coverage / count, 3) if count else None,
             "tracking": {"frames": self.frames, "tracked_frames": self.tracked, "eligible_frames": self.eligible,
                          "coverage": round(tracking, 3) if tracking is not None else None,
+                         "eligible_coverage": round(self.eligible / self.frames, 3) if self.frames else None,
                          "mean_min_landmark_visibility": round(self.confidence_total / self.tracked, 3) if self.tracked else None},
             "tempo_cv": _cv(self.duration_total, self.duration_squared, count),
             "primary_joint_range_cv": _cv(self.rom_total, self.rom_squared, self.rom_count),
-            "form_score_change_points": round(mean(self.recent_scores) - mean(self.early_scores), 1)
-            if self.scored >= 6 and score is not None else None,
-            "bilateral_symmetry": None, "heel_movement": None, "form_observations": list(self.observations),
+            "form_score_change_points": quality["score_change_points"],
+            "movement_quality": quality,
+            "bilateral_symmetry": None, "bilateral_status": SIDE_VIEW_ONLY,
+            "heel_movement": None, "form_observations": list(self.observations),
             "measurement_limitations": ["Side-view 2D projection. Bilateral symmetry and heel motion are unavailable.",
                                         "The heuristic score and any score trend are not clinical or fatigue measures."],
         }
