@@ -15,6 +15,32 @@ router = APIRouter()
 MAX_BYTES = 2 * 1024 * 1024
 IDLE_SECONDS = 30
 
+
+def jpeg_size(data):
+    """Read the encoded dimensions before allocating a decoded image."""
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    offset = 2
+    while offset < len(data) and data[offset] == 255:
+        while offset < len(data) and data[offset] == 255:
+            offset += 1
+        if offset + 3 > len(data):
+            return None
+        marker = data[offset]
+        if marker in (0xDA, 0xD9):  # Scan or end before a frame header.
+            return None
+        length = int.from_bytes(data[offset + 1:offset + 3], "big")
+        if length < 2 or offset + 1 + length > len(data):
+            return None
+        if marker in (0xC0, 0xC1, 0xC2):  # Baseline, extended and progressive.
+            if length < 8:
+                return None
+            height = int.from_bytes(data[offset + 4:offset + 6], "big")
+            width = int.from_bytes(data[offset + 6:offset + 8], "big")
+            return (width, height) if width and height else None
+        offset += length + 1
+    return None
+
 class Session:
     def __init__(self, exercise="pushup"):
         from pose_adapter import create_person1_detector
@@ -32,6 +58,11 @@ class Session:
         from pose_adapter import pose_data_to_landmarks
         received_at = monotonic()
         processing_started = perf_counter() if self.debug_timing else None
+        dimensions = jpeg_size(data)
+        if dimensions is None:
+            raise ValueError('Could not decode camera frame')
+        if dimensions[0] > 1280 or dimensions[1] > 720:
+            raise ValueError('Frame resolution too large')
         frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError('Could not decode camera frame')
@@ -115,6 +146,7 @@ async def live(websocket: WebSocket):
         logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
         await websocket.send_json({'type': 'ready', 'repetitions': 0})
         frame_id = None
+        last_tagged_id = 0
         while True:
             message = await asyncio.wait_for(websocket.receive(), timeout=IDLE_SECONDS)
             if message['type'] == 'websocket.disconnect':
@@ -122,7 +154,12 @@ async def live(websocket: WebSocket):
             data = message.get('bytes')
             if data is not None:
                 metadata = {} if frame_id is None else {"frame_id": frame_id}
-                frame_id = None
+                identifier, frame_id = frame_id, None
+                if identifier is not None:
+                    if identifier <= last_tagged_id:
+                        await websocket.send_json({'type':'error', 'message':'Frame ID must increase', **metadata})
+                        continue
+                    last_tagged_id = identifier
                 if len(data) > MAX_BYTES:
                     session.tracker.series.interrupt()
                     await websocket.send_json({'type':'error','message':'Frame too large', **metadata})
@@ -130,6 +167,8 @@ async def live(websocket: WebSocket):
                 try:
                     result = await run_in_threadpool(session.process, data)
                     await websocket.send_json({**result, **metadata})
+                except WebSocketDisconnect:
+                    raise
                 except ValueError as exc:
                     session.tracker.series.interrupt()
                     await websocket.send_json({'type':'error','message':str(exc), **metadata})
@@ -150,6 +189,7 @@ async def live(websocket: WebSocket):
                         frame_id = identifier
                 elif command.get('type') == 'reset':
                     frame_id = None
+                    last_tagged_id = 0
                     session.reset()
                     await websocket.send_json({'type':'reset','repetitions':0})
                 elif command.get('type') == 'finish':

@@ -76,3 +76,7 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 - Live `measurement_confidence` describes whether a frame is reliable, provisional, missing landmarks, low-confidence, unsupported, or an incomplete cycle. The repetition counter continues to use the existing posture and readiness fields.
 - Optional WebSocket query `timing=1` returns `server_timing_ms` with inference and total processing time. Standard production requests omit it.
 - Finalized telemetry may add `tracking.eligible_coverage`, `movement_quality` and `bilateral_status`. New angle-series metadata counts evicted samples and flags truncated markers. Older stored records remain readable. [Measurement definitions and benchmark](MEASUREMENT_RELIABILITY.md)
+
+## Audit transport guards
+
+Recorded uploads enforce the configured per-file limit and an aggregate body allowance for multipart overhead before parsing finishes, including when Content-Length is unavailable. Live WebSocket JPEG dimensions are checked before decoding. Tagged frame IDs must increase within a session and restart after reset. Legacy untagged frames remain supported.

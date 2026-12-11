@@ -25,17 +25,29 @@ export function filterWorkouts(records: WorkoutRecord[], filters: WorkoutFilters
   }).sort((a, b) => b.completedAt - a.completedAt || b.id.localeCompare(a.id));
 }
 
-export function formGroups(records: WorkoutRecord[]) {
-  const groups = new Map<string, {exercise: Exercise; version: string; records: WorkoutRecord[]}>();
+type ComparisonGroup = {
+  key: string; exercise: Exercise; version: string | null; source: WorkoutSource;
+  engine: string | null; device: string | null; records: WorkoutRecord[];
+};
+
+export function comparisonGroups(records: WorkoutRecord[]) {
+  const groups = new Map<string, ComparisonGroup>();
   for (const record of records) {
-    const {telemetry: workout, scoringVersion: version} = record;
-    if (record.status !== "completed" || workout.form_score == null || !version) continue;
+    if (record.status !== "completed") continue;
+    const {telemetry: workout, scoringVersion: version, source} = record;
     const exercise = workout.exercise;
-    const key = `${exercise}/${version}`;
-    if (!groups.has(key)) groups.set(key, {exercise, version, records: []});
+    const engine = workout.pose_engine ?? null, device = workout.pose_device ?? null;
+    const key = version && engine && device
+      ? JSON.stringify([exercise, source, engine, device, version]) : JSON.stringify([record.id]);
+    if (!groups.has(key)) groups.set(key, {key, exercise, version, source, engine, device, records: []});
     groups.get(key)?.records.push(record);
   }
   return [...groups.values()];
+}
+
+export function formGroups(records: WorkoutRecord[]) {
+  return comparisonGroups(records.filter(record =>
+    record.scoringVersion && record.telemetry.form_score != null));
 }
 
 export function workoutStats(records: WorkoutRecord[], now = Date.now()) {
@@ -73,7 +85,7 @@ export function workoutStats(records: WorkoutRecord[], now = Date.now()) {
   return {completed, totalRepetitions, totalDuration: durations || !completed.length ? totalDuration : null,
     durations, movements, streak, thisWeek, latest: completed[0] ?? null,
     averageScores: formGroups(completed).map(group => ({
-      exercise: group.exercise, version: group.version, count: group.records.length,
+      ...group, count: group.records.length,
       score: group.records.reduce((sum, {telemetry}) => sum + (telemetry.form_score ?? 0), 0) / group.records.length,
     }))};
 }
@@ -109,7 +121,8 @@ export function buildEyeContext(current: WorkoutRecord, history: WorkoutRecord[]
   const workout = current.telemetry;
   const recent = recentEyeWorkouts(current, history);
   const comparable = current.status === "completed" ? recent.find(record =>
-    record.source === current.source && record.telemetry.pose_engine === workout.pose_engine &&
+    Boolean(workout.pose_engine && workout.pose_device) && record.source === current.source &&
+    record.telemetry.pose_engine === workout.pose_engine &&
     record.telemetry.pose_device === workout.pose_device) : undefined;
   const scoreMatch = current.scoringVersion && comparable?.scoringVersion === current.scoringVersion;
   const previous = comparable?.telemetry;

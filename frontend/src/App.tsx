@@ -6,6 +6,8 @@ import { demoProfileKey, isWorkoutProfile } from "./lib/workoutHistory";
 import type { Exercise } from "./lib/analysisApi";
 import { VideoAnalysisPanel } from "./components/VideoAnalysisPanel";
 import { LiveWorkoutPanel } from "./components/LiveWorkoutPanel";
+import { ExerciseSelector, exerciseDetails } from "./components/ExerciseSelector";
+import { initialPreparationCamera, PreparationCamera, type PreparationCameraState } from "./lib/preparationCamera";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DEMO_TOP_ANGLE,
@@ -1640,7 +1642,7 @@ const exercises = [
   { name: "Bird dog", category: "Mobility", meta: "Mobility · Stability", status: "Planned", img: "/images/bird-dog.webp", detail: "Core stability · Contralateral balance", cue: "From hands and knees, extend opposite arm and leg without twisting." },
 ] as const;
 
-function Library({ openAnalysis }: { openAnalysis: (screen: "live" | "recorded", exercise: Exercise) => void }) {
+function Library({ openAnalysis }: { openAnalysis: (screen: "prepare" | "live" | "recorded", exercise: Exercise) => void }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
   const [page, setPage] = useState(1);
@@ -1708,6 +1710,7 @@ function Library({ openAnalysis }: { openAnalysis: (screen: "live" | "recorded",
             <p className="exercise-cue">{selected.cue}</p>
             {selected.status === "Tracking supported" ? (
               <div className="exercise-modal-actions">
+                <Button variant="secondary" onClick={() => openAnalysis("prepare", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Camera setup and posture</Button>
                 <Button onClick={() => openAnalysis("live", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Start live workout</Button>
                 <Button variant="secondary" onClick={() => openAnalysis("recorded", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Analyze recorded video</Button>
               </div>
@@ -1720,8 +1723,120 @@ function Library({ openAnalysis }: { openAnalysis: (screen: "live" | "recorded",
   );
 }
 
-function Prepare({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="prepare"><header><button onClick={() => navigate("library")}><span>←</span> Exercise library</button><Logo compact onClick={() => navigate("landing")} /><span>PREPARE</span></header><main><section className="prep-visual"><img src={PHOTO} alt="Push-up starting position reference" /><div className="frame-corners" /><span className="reference-label">STARTING POSITION REFERENCE</span></section><section className="prep-copy"><p className="section-index">UPPER BODY · FOUNDATIONAL</p><CinematicText text="Push-up" /><p>Find enough space to extend your body fully. Place your camera side-on so your shoulders, hips and ankles stay visible.</p><div className="prep-checks"><div><span>01</span><p><b>Set your space</b>Keep your full body within the frame.</p><Icon name="check" /></div><div><span>02</span><p><b>Place your camera</b>Position it securely at hip height.</p><Icon name="check" /></div><div><span>03</span><p><b>Check your lighting</b>Avoid strong light behind you.</p><Icon name="check" /></div></div><div className="camera-status"><span><i /> Sample camera setup</span><select><option>FaceTime HD Camera</option></select></div><p className="privacy-note">Video is processed for this prototype experience and is not stored. Tracking shown here is simulated.</p><Button onClick={() => navigate("recorded")} icon="arrow">Analyze recorded video</Button> <Button variant="secondary" onClick={() => navigate("live")} icon="play">Start live workout</Button><p className="privacy-note">Live tracking uses your webcam and the local FastAPI analysis service.</p></section></main></div>;
+const preparationPosture: Record<Exercise, string> = {
+  pushup: "Start in a high plank with hands under your shoulders, elbows extended comfortably, and shoulders, hips and ankles in a line.",
+  squat: "Stand tall with feet about shoulder-width apart. Keep your heels grounded and let your knees follow the direction of your toes as you lower.",
+};
+
+const previewLabels = {
+  off: "Preview off",
+  opening: "Opening camera…",
+  connected: "Camera connected",
+  denied: "Camera permission denied",
+  unavailable: "Camera unavailable",
+  disconnected: "Camera disconnected",
+  error: "Camera could not open",
+};
+
+const permissionLabels = {
+  "not-requested": "Permission has not been requested for this preview.",
+  granted: "Camera permission granted.",
+  denied: "Check the site’s camera settings before retrying.",
+  undetermined: "The browser did not confirm camera access.",
+};
+
+function Prepare({exercise, onExercise, navigate}: {
+  exercise: Exercise;
+  onExercise: (exercise: Exercise) => void;
+  navigate: (screen: Screen, cameraDeviceId?: string) => void;
+}) {
+  const camera = useRef<PreparationCamera | null>(null);
+  const video = useRef<HTMLVideoElement | null>(null);
+  const [preview, setPreview] = useState<PreparationCameraState>(initialPreparationCamera);
+  const details = exerciseDetails[exercise];
+  const opening = preview.status === "opening";
+
+  useEffect(() => {
+    const controller = new PreparationCamera(navigator.mediaDevices, setPreview);
+    camera.current = controller;
+    return () => {
+      controller.dispose();
+      camera.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !preview.stream) return;
+    element.srcObject = preview.stream;
+    return () => { element.srcObject = null; };
+  }, [preview.stream]);
+
+  const leave = (screen: Screen) => {
+    camera.current?.dispose();
+    navigate(screen, screen === "live" ? preview.deviceId : undefined);
+  };
+
+  return (
+    <div className="prepare">
+      <header>
+        <button type="button" onClick={() => leave("library")}><span aria-hidden="true">←</span> Exercise library</button>
+        <Logo compact onClick={() => leave("landing")} />
+        <span>PREPARE</span>
+      </header>
+      <main>
+        <figure className="prep-visual" aria-labelledby="prep-visual-label">
+          <div className="prep-media">
+            {preview.stream
+              ? <video ref={video} autoPlay playsInline muted aria-label="Local camera framing preview" />
+              : <img src={details.image} alt={`${details.name} posture reference`} />}
+            <div className="frame-corners" aria-hidden="true" />
+          </div>
+          <figcaption id="prep-visual-label" className="prep-caption">
+            <strong>{preview.stream ? "Local camera preview" : "Exercise posture reference"}</strong>
+            <span>{preview.stream ? "Use the corners to frame your full body. Pose analysis starts in the workout." : "Instructional reference. Follow the setup cues before starting."}</span>
+          </figcaption>
+        </figure>
+        <section className="prep-copy">
+          <ExerciseSelector exercise={exercise} onChange={onExercise} />
+          <CinematicText key={exercise} text={details.name} />
+          <p>{preparationPosture[exercise]}</p>
+          <ul className="prep-checks" aria-label="Before you start">
+            <li><strong>Frame your full body</strong><span>Leave space around your head and feet throughout the movement.</span></li>
+            <li><strong>Set the camera side-on</strong><span>Keep it level and include your {details.joints} in the frame.</span></li>
+            <li><strong>Check your lighting</strong><span>Light yourself from the front or side and avoid a bright window behind you.</span></li>
+          </ul>
+          <div className="prep-camera">
+            <div role="status" className="prep-camera-status">
+              <strong data-connected={preview.status === "connected"}>{previewLabels[preview.status]}</strong>
+              <span>{preview.detail || permissionLabels[preview.permission]}</span>
+            </div>
+            <label>
+              Preview camera
+              <select value={preview.deviceId} disabled={opening || preview.devices.length === 0}
+                onChange={event => camera.current?.select(event.target.value)}>
+                <option value="">Browser default</option>
+                {preview.devices.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
+              </select>
+            </label>
+            <Button variant="secondary" disabled={opening || !navigator.mediaDevices?.getUserMedia}
+              onClick={() => preview.stream ? camera.current?.close() : void camera.current?.open()}>
+              {preview.stream ? "Disable camera preview" : "Enable camera preview"}
+            </Button>
+          </div>
+          <div className="prep-actions">
+            <Button onClick={() => leave("live")} disabled={opening} icon="play">Start live workout</Button>
+            <Button variant="secondary" onClick={() => leave("recorded")} icon="arrow">Analyze recorded video</Button>
+          </div>
+          <p className="privacy-note">
+            The optional camera preview starts when you enable it and stays in this browser. Live analysis sends sampled frames and recorded analysis sends the selected file to the configured backend.
+            A local backend processes video on your computer. A hosted backend processes it on the remote server.
+            Browser history stores workout measurements such as repetitions, timing and form observations. It does not include raw footage.
+          </p>
+        </section>
+      </main>
+    </div>
+  );
 }
 
 function Workout({ navigate }: { navigate: (s: Screen) => void }) {
@@ -1759,16 +1874,21 @@ export default function App() {
   const guest = profile === "guest";
   const [screen, setScreen] = useState<Screen>(() => new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "landing");
   const [exercise, setExercise] = useState<Exercise>("pushup");
-  const navigate = (next: Screen) => { setScreen(next); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const [liveCameraDeviceId, setLiveCameraDeviceId] = useState("");
+  const navigate = (next: Screen, cameraDeviceId = "") => {
+    if (next === "live") setLiveCameraDeviceId(cameraDeviceId);
+    setScreen(next);
+    window.scrollTo({ top: 0, behavior: next === "prepare" || screen === "prepare" ? "instant" : "smooth" });
+  };
   let content: React.ReactNode;
   if (screen === "landing") content = <Landing navigate={navigate} />;
   else if (screen === "auth") content = <Auth navigate={navigate} onLocalProfile={selectProfile} />;
   else if (screen === "profile") content = <ProfileSetup navigate={navigate} />;
   else if (screen === "onboarding") content = <Onboarding navigate={navigate} />;
-  else if (screen === "prepare") content = <Prepare navigate={navigate} />;
+  else if (screen === "prepare") content = <Prepare exercise={exercise} onExercise={setExercise} navigate={navigate} />;
   else if (screen === "workout") content = <Workout navigate={navigate} />;
   else if (screen === "summary") content = <Summary navigate={navigate} />;
-  else if (screen === "live") content = <AppShell screen={screen} navigate={navigate} guest={guest}><LiveWorkoutPanel key={profile + exercise} saveWorkout={history.save} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
+  else if (screen === "live") content = <AppShell screen={screen} navigate={navigate} guest={guest}><LiveWorkoutPanel cameraDeviceId={liveCameraDeviceId} key={profile + exercise} saveWorkout={history.save} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
   else if (screen === "recorded") content = <AppShell screen={screen} navigate={navigate} guest={guest}><VideoAnalysisPanel key={profile + exercise} saveWorkout={history.save} exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} /></AppShell>;
   else {
   const views: Record<string, React.ReactNode> = {

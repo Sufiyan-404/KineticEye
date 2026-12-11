@@ -73,6 +73,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 
 logger = logging.getLogger("kineticeye.api")
 
@@ -545,6 +547,67 @@ async def handle_validation_error(
         "Send the video as multipart/form-data in a field named 'file'.")
 
 
+class UploadBodyLimitExceeded(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=413)
+
+
+async def handle_upload_body_limit(request, _error):
+    error = file_too_large_error(request.app.state.max_upload_bytes)
+    return error_response(error.status_code, error.code, error.message)
+
+
+class UploadBodyLimit:
+    """Bound aggregate request bytes before FastAPI spools the multipart body."""
+
+    def __init__(self, app, max_upload_bytes):
+        self.app = app
+        self.max_upload_bytes = max_upload_bytes
+        self.limit = max_upload_bytes + MULTIPART_OVERHEAD_BYTES
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != ANALYZE_PATH:
+            await self.app(scope, receive, send)
+            return
+
+        async def no_store(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        if scope["method"] != "POST":
+            await self.app(scope, receive, no_store)
+            return
+
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None:
+            try:
+                declared_bytes = int(declared)
+                if declared_bytes < 0:
+                    raise ValueError
+            except ValueError:
+                response = error_response(400, "invalid_request", "The Content-Length header is invalid.")
+                await response(scope, receive, no_store)
+                return
+            if declared_bytes > self.limit:
+                error = file_too_large_error(self.max_upload_bytes)
+                await error_response(error.status_code, error.code, error.message)(scope, receive, no_store)
+                return
+
+        received = 0
+
+        async def bounded_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.limit:
+                    raise UploadBodyLimitExceeded()
+            return message
+
+        await self.app(scope, bounded_receive, no_store)
+
+
 def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
     """Build the FastAPI application (tests pass their own settings)."""
     settings = settings or ApiSettings.from_environment()
@@ -555,34 +618,15 @@ def create_app(settings: Optional[ApiSettings] = None) -> FastAPI:
         description="Upload a recorded push-up video and get the analysis "
                     "summary as JSON.")
     app.dependency_overrides[get_settings] = lambda: settings
+    app.state.max_upload_bytes = settings.max_upload_bytes
     app.state.video_busy = False
     app.state.analysis_progress = {}
 
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
 
-    @app.middleware("http")
-    async def reject_oversized_uploads(request: Request, call_next):
-        # Refuse a clearly too-big upload from its Content-Length header,
-        # BEFORE the body is read. (The exact limit is enforced again while
-        # the file is copied, for clients that send no Content-Length.)
-        if request.method == "POST" and request.url.path == ANALYZE_PATH:
-            declared = request.headers.get("content-length")
-            if declared is not None:
-                try:
-                    declared_bytes = int(declared)
-                except ValueError:
-                    return error_response(400, "invalid_request",
-                                          "The Content-Length header is invalid.")
-                if declared_bytes > (settings.max_upload_bytes
-                                     + MULTIPART_OVERHEAD_BYTES):
-                    too_large = file_too_large_error(settings.max_upload_bytes)
-                    return error_response(too_large.status_code, too_large.code,
-                                          too_large.message)
-        response = await call_next(request)
-        if request.url.path == ANALYZE_PATH:
-            response.headers["Cache-Control"] = "no-store"
-        return response
+    app.add_exception_handler(UploadBodyLimitExceeded, handle_upload_body_limit)
+    app.add_middleware(UploadBodyLimit, max_upload_bytes=settings.max_upload_bytes)
 
     # Added LAST so it wraps everything: even the error answers above carry the
     # CORS headers a browser needs to read them.

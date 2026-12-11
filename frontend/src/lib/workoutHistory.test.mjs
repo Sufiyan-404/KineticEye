@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cleanTelemetry, demoProfileKey, readWorkout, WorkoutSession } from "./workoutHistory.ts";
-import { buildEyeContext, buildWorkoutReport, filterWorkouts, formGroups, localDateKey, workoutStats } from "./workoutAnalytics.ts";
+import { comparisonGroups, buildEyeContext, buildWorkoutReport, filterWorkouts, formGroups, localDateKey, workoutStats } from "./workoutAnalytics.ts";
 import { workoutRepository } from "./workoutRepository.ts";
 
 const timestamp = new Date(2026, 11, 10, 12).valueOf();
@@ -148,4 +148,22 @@ test("local demo profiles use stable pseudonymous identifiers and storage failur
   await assert.rejects(repo.save(record("failed")), /Denied/);
   await assert.rejects(repo.remove("failed"), /Denied/);
   await assert.rejects(workoutRepository("unexpected", blocked).list(), /profile/);
+});
+
+test("form and consistency groups isolate source, engine, device and unknown provenance", () => {
+  const base = record("compare");
+  const clone = (id, overrides, telemetry) => ({
+    ...base, id, ...overrides, telemetry: {...base.telemetry, ...telemetry},
+  });
+  const records = [
+    base, clone("same", {}, {}),
+    clone("differentSource", {source:"recorded"}, {}),
+    clone("differentEngine", {}, {pose_engine:"yolo"}),
+    clone("differentDevice", {}, {pose_device:"cuda"}),
+    clone("unknownEngine1", {}, {pose_engine:null}),
+    clone("unknownEngine2", {}, {pose_engine:null}),
+  ];
+  assert.deepEqual(comparisonGroups(records).map(group => group.records.length), [2,1,1,1,1,1]);
+  assert.equal(formGroups(records).length, 6);
+  assert.equal(buildEyeContext(records[5], [records[6]]).comparison, null);
 });

@@ -2,13 +2,14 @@ import { confidenceText, usableForFeedback, type MeasurementConfidence } from ".
 import { alignmentArrow, ghostReference } from "../lib/ghostTrainer";
 import { practiceComparison, practiceDrills, shouldSaveWorkout, suggestedPractice, type PracticeDrill } from "../lib/correctivePractice";
 import type { WorkoutRecord } from "../lib/workoutHistory";
+import { preparationCameraOpening } from "../lib/preparationCamera";
 import { cameraErrorMessage } from "../lib/serviceState";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { API_BASE, type Exercise, type WorkoutTelemetry } from "../lib/analysisApi";
 import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
 import { WorkoutMetrics } from "./WorkoutMetrics";
-import { captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "../lib/liveFrame";
+import { cameraStalled, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches, watchCameraTracks } from "../lib/liveFrame";
 
 import { clearOverlay, drawOverlay, type OverlayPose } from "../lib/liveOverlay";
 import { cameraGuidance, guidanceText, StableSignal, strongestCorrection, type Guidance } from "../lib/liveGuidance";
@@ -43,7 +44,8 @@ const READOUT_INTERVAL_MS = 250;
 
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
-export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
+export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cameraDeviceId}: {
+  cameraDeviceId?: string;
   saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
@@ -66,6 +68,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const capture = useRef<HTMLCanvasElement>(null);
   const stream = useRef<MediaStream|null>(null);
+  const unwatchCamera = useRef<(() => void) | null>(null);
   const socket = useRef<WebSocket|null>(null);
   const interval = useRef<number|null>(null);
   const captureTimer = useRef<number | undefined>(undefined);
@@ -117,6 +120,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       ws.onerror = null;
       ws.close();
     }
+    unwatchCamera.current?.();
+    unwatchCamera.current = null;
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
@@ -141,6 +146,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     clearTimeout(overlayTimer.current);
     clearOverlay(canvas.current);
     voiceQueue.clear();
+    unwatchCamera.current?.();
+    unwatchCamera.current = null;
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
     if (video.current) video.current.srcObject = null;
@@ -168,6 +175,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
       setError("Camera access requires localhost or HTTPS in a supported browser. You can also open a prerecorded demo.");
       return;
     }
+    if (preparationCameraOpening()) {
+      setError("Finish the camera permission prompt from setup, then try again.");
+      return;
+    }
     session.current = newWorkoutSession(exercise, "live");
     const practice = selectedDrill;
     activeDrill.current = practice;
@@ -178,6 +189,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     let tagged = false;
     let previousCapture = -Infinity;
     let previousVideoFrame = -1;
+    let lastCameraFrameAt = startedAt;
     let firstAnalysisAt: number | null = null;
     let firstPoseSeen = false;
     let analyzedFrames = 0;
@@ -191,15 +203,23 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     active.current = attempt;
     setRunning(true);
     setStatus("Opening camera…");
+    const cameraLost = () => {
+      if (active.current !== attempt || finishPending.current) return;
+      stop("failed");
+      setAnalysis(null);
+      setError("The camera stopped producing frames. Reconnect it or use a prerecorded demo.");
+    };
     try {
       const feed = await navigator.mediaDevices.getUserMedia({
-        video: {width: {ideal: 640}, height: {ideal: 480}}, audio: false,
+        video: {width: {ideal: 640}, height: {ideal: 480}, deviceId: cameraDeviceId ? {exact: cameraDeviceId} : undefined},
+        audio: false,
       });
       if (active.current !== attempt || !video.current) {
         feed.getTracks().forEach(track => track.stop());
         return;
       }
       stream.current = feed;
+      unwatchCamera.current = watchCameraTracks(feed.getVideoTracks(), cameraLost);
       video.current.srcObject = feed;
       await video.current.play();
       if (active.current !== attempt) return;
@@ -236,6 +256,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
         const context = frame.getContext("2d");
         if (!context) return;
         const frameStarted = performance.now();
+        lastCameraFrameAt = frameStarted;
         const width = source.videoWidth;
         const height = source.videoHeight;
         const size = captureSize(width, height);
@@ -283,6 +304,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
           }
         } else if (reply.type === "ready") {
           ready.current = true;
+          lastCameraFrameAt = performance.now();
           session.current?.start();
           pending.current = null;
           setStatus("Connected · live tracking");
@@ -401,7 +423,11 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
         } else if (reply.type === "reset") {
           if (!resetPending.current) return;
           resetPending.current = false;
-          session.current = newWorkoutSession(exercise, "live");
+          if (preparationCameraOpening()) {
+      setError("Finish the camera permission prompt from setup, then try again.");
+      return;
+    }
+    session.current = newWorkoutSession(exercise, "live");
           session.current.start();
           guidance = new StableSignal<Guidance>("waiting");
           visualCue = new StableSignal<string | null>(null);
@@ -443,6 +469,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
         if (!finishPending.current && pending.current != null && performance.now() - pending.current > REPLY_TIMEOUT_MS) {
           stop("failed");
           setError("The pose server took too long to respond. Check backend readiness and restart live tracking, or use a prerecorded demo.");
+        } else if (ready.current && !finishPending.current &&
+                   cameraStalled(performance.now(), lastCameraFrameAt, pending.current !== null)) {
+          cameraLost();
         }
       }, 250);
     } catch (cause) {
@@ -522,7 +551,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout}: {
     <header className="review-heading"><button type="button" className="review-back" onClick={onBack}>← Dashboard</button><span>LIVE CAMERA · REAL BACKEND</span></header>
     <p className="section-index">KINETICEYE / LIVE POSE ANALYSIS</p>
     <h1>Analyze your <em>live movement.</em></h1>
-    <p className="review-subtitle">Your camera stays inside KineticEye while Python MediaPipe analyses your movement. Get real joint measurements and a live repetition count.</p>
+    <p className="review-subtitle">When you start a session, sampled camera frames go to the configured local or hosted analysis backend. Get real joint measurements and a live repetition count.</p>
     <ExerciseSelector exercise={exercise} onChange={onExercise} disabled={running} />
     <div className="live-intro">
       <div className="live-reference">

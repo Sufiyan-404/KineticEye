@@ -1,6 +1,6 @@
 import { AngleWaveform } from "./AngleWaveform";
 import { useState } from "react";
-import { buildWorkoutReport, exerciseName, filterWorkouts, formGroups, workoutStats } from "../lib/workoutAnalytics";
+import { buildWorkoutReport, comparisonGroups, exerciseName, filterWorkouts, formGroups, workoutStats } from "../lib/workoutAnalytics";
 import type { WorkoutFilters } from "../lib/workoutAnalytics";
 import type { WorkoutRecord } from "../lib/workoutHistory";
 import type { useWorkoutHistory } from "./useWorkoutHistory";
@@ -23,6 +23,12 @@ function HistoryStatus({history}: {history: History}) {
   return null;
 }
 
+function comparisonLabel(group: ReturnType<typeof comparisonGroups>[number]) {
+  const source = group.source === "live" ? "Live" : "Recorded";
+  const provenance = group.engine && group.device ? `${group.engine} / ${group.device}` : "Engine or device unknown";
+  return `${exerciseName[group.exercise]} · ${source} · ${provenance} · ${group.version ?? "Version unknown"}`;
+}
+
 export function DashboardHistory({history, onHistory}: {history: History; onHistory: () => void}) {
   const stats = workoutStats(history.records);
   return <section className="dashboard-grid real-workouts" aria-label="Saved workout overview">
@@ -41,8 +47,7 @@ export function DashboardHistory({history, onHistory}: {history: History; onHist
         {stats.completed.length > 0 && stats.durations < stats.completed.length &&
           <p>Duration is available for {stats.durations} of {stats.completed.length} workouts.</p>}
         {stats.averageScores.length ? <ul>{stats.averageScores.map(group =>
-          <li key={`${group.exercise}-${group.version}`}>{exerciseName[group.exercise]} average
-            {" "}{group.score.toFixed(1)} / 100 · {group.count} scored · {group.version}</li>)}</ul>
+          <li key={group.key}>{comparisonLabel(group)} · average {group.score.toFixed(1)} / 100 · {group.count} scored</li>)}</ul>
           : <p>Average form score unavailable.</p>}
       </>}
     </div>
@@ -91,13 +96,18 @@ function WorkoutCharts({records}: {records: WorkoutRecord[]}) {
     {metric === "reps" && <MeasuredBars title="Repetitions per session" unit="" values={values(sessions, r => r.telemetry.completed_repetitions)} />}
     {metric === "duration" && <MeasuredBars title="Analyzed duration over time" unit=" s" values={values(sessions, r => r.telemetry.session_duration_seconds)} />}
     {metric === "score" && (formGroups(stats.completed).length ? formGroups(stats.completed).map(group =>
-      <MeasuredBars key={`${group.exercise}-${group.version}`} title={`${exerciseName[group.exercise]} form score · ${group.version}`}
+      <MeasuredBars key={group.key} title={`Form score · ${comparisonLabel(group)}`}
         limit={100} unit=" / 100" values={values(group.records.slice(0, 12).reverse(), r => r.telemetry.form_score)} />)
       : <MeasuredBars title="Form score by exercise" values={[]} unit="" />)}
-    {metric === "tempo" && <MeasuredBars title="Rep-duration variation (lower means more consistent)" unit="%"
-      values={values(sessions, r => r.telemetry.tempo_cv == null ? null : r.telemetry.tempo_cv * 100)} />}
-    {metric === "movement" && <MeasuredBars title="Joint-range variation (lower means more consistent)" unit="%"
-      values={values(sessions, r => r.telemetry.primary_joint_range_cv == null ? null : r.telemetry.primary_joint_range_cv * 100)} />}
+    {(metric === "tempo" || metric === "movement") && (() => {
+      const key = metric === "tempo" ? "tempo_cv" : "primary_joint_range_cv";
+      const title = metric === "tempo" ? "Rep-duration variation" : "Joint-range variation";
+      const groups = comparisonGroups(stats.completed.filter(record => record.telemetry[key] != null));
+      return groups.length ? groups.map(group => <MeasuredBars key={group.key}
+        title={`${title} · ${comparisonLabel(group)}`} unit="%"
+        values={values(group.records.slice(0, 12).reverse(), row => row.telemetry[key] == null ? null : row.telemetry[key] * 100)} />)
+        : <MeasuredBars title={title} unit="%" values={[]} />;
+    })()}
     {metric === "distribution" && <MeasuredBars title="Completed workouts by exercise" unit="" values={
       Object.entries(stats.movements).map(([key, value]) => ({key, label: exerciseName[key as keyof typeof exerciseName], value: value.sessions}))
     } />}

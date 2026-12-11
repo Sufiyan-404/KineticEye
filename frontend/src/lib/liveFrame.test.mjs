@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "./liveFrame.ts";
+import { cameraStalled, watchCameraTracks, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "./liveFrame.ts";
 
 test("only the in-flight frame can paint, with fallback for an older server", () => {
   assert.equal(responseMatches(20, 19, true), false);
@@ -41,4 +41,29 @@ test("landscape and portrait JPEG points project to the video without smoothing 
       assert.ok(Math.abs(project(jpeg.width * .5, true) - boxWidth / 2) < 1e-8);
     }
   }
+});
+
+test("camera loss releases old attempt listeners and separates source stalls from server waits", async () => {
+  class Track extends EventTarget {
+    readyState = "live";
+  }
+  const old = new Track();
+  const replacement = new Track();
+  let lost = 0;
+  const dispose = watchCameraTracks([old], () => lost++);
+  dispose();
+  old.dispatchEvent(new Event("ended"));
+  assert.equal(lost, 0);
+  watchCameraTracks([replacement], () => lost++);
+  replacement.dispatchEvent(new Event("ended"));
+  replacement.dispatchEvent(new Event("ended"));
+  assert.equal(lost, 1);
+  const ended = new Track();
+  ended.readyState = "ended";
+  watchCameraTracks([ended], () => lost++);
+  await Promise.resolve();
+  assert.equal(lost, 2);
+  assert.equal(cameraStalled(9999, 5000, false), false);
+  assert.equal(cameraStalled(10000, 5000, true), false);
+  assert.equal(cameraStalled(10000, 5000, false), true);
 });

@@ -23,3 +23,26 @@ export function overlayLifetime(capturedAt: number, now: number) {
 export function overlayScale(videoWidth: number, videoHeight: number, jpegWidth: number, jpegHeight: number) {
   return {x: videoWidth / jpegWidth, y: videoHeight / jpegHeight};
 }
+
+export const CAMERA_STALL_MS = 5_000;
+
+export function cameraStalled(now: number, lastFrame: number, awaitingServer: boolean) {
+  return !awaitingServer && now - lastFrame >= CAMERA_STALL_MS;
+}
+
+export function watchCameraTracks(tracks: Pick<MediaStreamTrack, "readyState" | "addEventListener" | "removeEventListener">[],
+  onEnded: () => void) {
+  let active = true;
+  const dispose = () => {
+    active = false;
+    for (const track of tracks) track.removeEventListener("ended", ended);
+  };
+  const ended = () => {
+    if (!active) return;
+    dispose();
+    onEnded();
+  };
+  for (const track of tracks) track.addEventListener("ended", ended);
+  if (!tracks.length || tracks.some(track => track.readyState === "ended")) queueMicrotask(ended);
+  return dispose;
+}
