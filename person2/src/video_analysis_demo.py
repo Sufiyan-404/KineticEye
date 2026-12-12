@@ -352,7 +352,7 @@ def analyze_recorded(video_path, options, progress):
 
 
 def _collect_frames(video_path, *, progress_every=0, options=None, callback=None,
-                    completed=None, form_rows=None):
+                    completed=None, form_rows=None, diagnostic=None):
     started = monotonic()
     deadline = started + options.timeout_seconds if options else math.inf
     cancelled = options.cancelled if options else None
@@ -442,9 +442,12 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                         tracker.interrupt()
                     continuity_key = pose.continuity_key
                     landmarks = pose.exercise_landmarks()
-                    angles, form, posture, _, segment = tracker.update(
+                    angles, form, posture, readiness, segment = tracker.update(
                         landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time,
                         presentation_landmarks=pose.exercise_landmarks(presentation=True))
+                    # Private, local evaluation only. No HTTP option or persisted application trace.
+                    if diagnostic is not None:
+                        diagnostic(pose, trusted_time, tracker, angles, form, posture, readiness, segment)
                     row = (_feature_row(angles, form, frame_number) if options.exercise == "pushup"
                            else {"frame_number": frame_number})
                     person_found = bool(landmarks)

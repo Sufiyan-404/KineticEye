@@ -125,9 +125,10 @@ class PushupTracker:
         """Discard continuity when the capture geometry changes."""
         self._previous = None
         self._last_seen = None
-        self._abandon()
+        self._abandon("continuity")
 
-    def _abandon(self):
+    def _abandon(self, reason):
+        self.reset_reason = reason
         self.counter.abandon_cycle()
         self._candidate = None
         self._top = None
@@ -144,6 +145,8 @@ class PushupTracker:
     def update(self, landmarks, timestamp, frame_index, image_size=None):
         """Return measured angles, form observations, posture, readiness and a completed segment."""
         self.last_rep = None
+        self.reset_reason = None
+        self.measurement_side = self.side
         rules = self.rules
         chain = self._chain(landmarks, self.side)
         posture, support = measure_support(chain, rules, image_size)
@@ -153,16 +156,18 @@ class PushupTracker:
             alternative = self._chain(landmarks, other)
             other_posture, other_support = measure_support(alternative, rules, image_size)
             if other_support is not None:
+                self.measurement_side = other
                 chain, posture, support = alternative, other_posture, other_support
                 self.side, changed_side = other, True
             elif posture == "insufficient_tracking" and other_posture != posture:
+                self.measurement_side = other
                 chain, posture = alternative, other_posture
 
         angles, form, _ = analyze_landmarks(chain)
         if support is None or angles["elbow_angle"] is None:
             lost = self._previous is not None or self._last_seen is not None
             self._previous = None
-            self._abandon()
+            self._abandon(posture if support is None else "undefined_elbow")
             if support is not None:
                 posture = "ambiguous"
             readiness = "tracking_lost" if lost and posture == "insufficient_tracking" else "paused"
@@ -171,14 +176,15 @@ class PushupTracker:
             posture = "valid_with_observations"
 
         previous = self._previous
-        interrupted = self._last_seen is not None and timestamp - self._last_seen > rules.max_gap_seconds
+        gap = self._last_seen is not None and timestamp - self._last_seen > rules.max_gap_seconds
+        interrupted = gap
         if previous is not None:
             ratio = support.length / previous.length
             interrupted |= (support.direction * previous.direction < 0
                             or not 1 / rules.max_scale_change <= ratio <= rules.max_scale_change
                             or _distance(support.hip, previous.hip) > rules.max_frame_jump * previous.length)
         if changed_side or interrupted:
-            self._abandon()
+            self._abandon("side_switch" if changed_side else "timestamp_gap" if gap else "geometry_jump")
         self._previous, self._last_seen = support, timestamp
         readiness, segment = self._advance(angles["elbow_angle"], support, timestamp, frame_index)
         return angles, form, posture, readiness, segment
@@ -195,7 +201,7 @@ class PushupTracker:
             top, top_time = self._top
             if (_distance(support.wrist, top.wrist) > rules.max_wrist_drift * top.length
                     or _distance(support.ankle, top.ankle) > rules.max_ankle_drift * top.length):
-                self._abandon()
+                self._abandon("support_drift")
                 return "positioning", None
         else:
             top, top_time = support, timestamp
@@ -210,7 +216,7 @@ class PushupTracker:
             if returning:
                 matches &= support.clearance >= top.clearance - rules.max_return_drop
                 if matches and timestamp - top_time < rules.min_rep_seconds:
-                    self._abandon()
+                    self._abandon("too_fast")
                     return "positioning", None
         else:
             matches = (elbow <= BOTTOM_ELBOW_MAX_ANGLE + hysteresis

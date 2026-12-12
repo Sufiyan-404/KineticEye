@@ -14,6 +14,27 @@ The live and recorded **Advanced pose settings** choose the pose engine. **The E
 
 ## Dell Windows baseline and rollback
 
+### Stationary reference measured on Windows, December 2026
+
+The operator tested the same `frontend/public/images/pushup-form-reference.webp` on a Dell i5-1135G7, Intel Iris Xe, 8 GB RAM, Windows x64 and Python 3.12.10. Each CPU configuration used eight warm-up frames followed by 60 measured frames. Every run detected a person and covered the required joint chain on 100% of measured frames, with zero repetitions. The OpenVINO CPU 320 export succeeded and measured 11.6 MB.
+
+| Engine | Inference median / p95 (ms) | End-to-end median (ms) | Effective FPS | Peak process MiB |
+| --- | ---: | ---: | ---: | ---: |
+| MediaPipe CPU | 23.913 / 28.066 | 28.289 | 34.29 | 203.8 |
+| YOLO PyTorch CPU 320 | 42.133 / 51.208 | 58.310 | 17.36 | 342.8 |
+| YOLO PyTorch CPU 640 | 103.913 / 119.627 | 123.965 | 8.14 | 379.9 |
+| YOLO OpenVINO CPU 320 | 15.543 / 22.579 | 28.272 | 34.12 | 410.4 |
+
+These figures describe a stationary fixture. Live webcam throughput, moving-joint accuracy and Iris Xe acceleration require separate evidence. Keep MediaPipe CPU as the default. OpenVINO CPU 320 is a viable optional rehearsal profile with higher memory use. Keep measurements from different configurations separate.
+
+### Push-up recording protocol
+
+Check that the decoded video shows an upright, level side view with the wrist and ankle inside the image. Start recording before the first descent. Hold a supported top for about a second, then begin. For live capture wait for readiness. Hold the final return before leaving the frame. A clip starting during descent can lose its first movement even with perfect tracking coverage. A final descent without a return is incomplete. Rerecord if a full-set count matters.
+
+The counter requires a stable top, a supported bottom and a return. Reaching the 110° phase gate and meeting the 90° depth criterion are separate measurements. Both use the camera's 2D projection. A near-threshold result warrants a review of viewpoint and landmark placement. Keep form scores provisional and time under tension estimated. [Local calibration and review](POSE_CALIBRATION.md)
+
+### Rollback
+
 Use the published offline checkpoint in a worktree alongside the experimental checkout. Clone once from the private repo if needed. In an existing checkout that has fetched the phase-2 history, run the following in PowerShell. Use the same local frontend origin throughout to keep access to existing browser-local workouts.
 
 ```powershell
