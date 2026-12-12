@@ -21,7 +21,9 @@
 .eye-coach select { width: min(100%, 370px); }
 .eye-coach p, .eye-coach h3, .eye-coach h4 { margin-block: .65rem; }
 .eye-coach .eye-controls p, .eye-coach .eye-controls small { flex-basis: 100%; margin: 0; }
-.eye-coach .eye-consent { display: flex; align-items: start; gap: .55rem; }
+.eye-coach .eye-consent { display: grid; min-width: 0; gap: .55rem; }
+.eye-coach .eye-consent label { display: flex; align-items: start; gap: .6rem; cursor: pointer; }
+.eye-coach .eye-consent input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 18px; margin: .1rem 0; padding: 0; accent-color: #69ecc0; }
 .eye-coach .eye-chat-heading, .eye-coach .eye-example-questions {
   display: flex;
   flex-wrap: wrap;

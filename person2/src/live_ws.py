@@ -42,6 +42,11 @@ def jpeg_size(data):
         offset += length + 1
     return None
 
+
+class CameraFrameError(ValueError):
+    """Only these fixed validation messages may be returned to the client."""
+
+
 class Session:
     def __init__(self, exercise="pushup", engine=None):
         from pose_adapter import create_person1_detector
@@ -61,15 +66,15 @@ class Session:
         processing_started = perf_counter() if self.debug_timing else None
         dimensions = jpeg_size(data)
         if dimensions is None:
-            raise ValueError('Could not decode camera frame')
+            raise CameraFrameError('Could not decode camera frame')
         if dimensions[0] > 1280 or dimensions[1] > 720:
-            raise ValueError('Frame resolution too large')
+            raise CameraFrameError('Frame resolution too large')
         frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
-            raise ValueError('Could not decode camera frame')
+            raise CameraFrameError('Could not decode camera frame')
         h, w = frame.shape[:2]
         if w > 1280 or h > 720:
-            raise ValueError('Frame resolution too large')
+            raise CameraFrameError('Frame resolution too large')
         inference_started = perf_counter()
         pose = self.detector.process(frame, frame_id=self.frame_index, timestamp=received_at)
         inference_ended = perf_counter()
@@ -169,7 +174,7 @@ async def live(websocket: WebSocket):
                         continue
                     last_tagged_id = identifier
                 if len(data) > MAX_BYTES:
-                    session.tracker.series.interrupt()
+                    session.tracker.interrupt()
                     await websocket.send_json({'type':'error','message':'Frame too large', **metadata})
                     continue
                 try:
@@ -180,12 +185,12 @@ async def live(websocket: WebSocket):
                 except PoseEngineUnavailable as exc:
                     await websocket.send_json({'type': 'error', 'message': str(exc), 'fatal': True, **metadata})
                     break
-                except ValueError as exc:
-                    session.tracker.series.interrupt()
+                except CameraFrameError as exc:
+                    session.tracker.interrupt()
                     await websocket.send_json({'type':'error','message':str(exc), **metadata})
                 except Exception:
-                    session.tracker.series.interrupt()
-                    logger.exception('Live frame processing error')
+                    session.tracker.interrupt()
+                    logger.warning('Live frame processing error')
                     await websocket.send_json({'type':'error','message':'Frame processing failed', **metadata})
             elif message.get('text'):
                 try:

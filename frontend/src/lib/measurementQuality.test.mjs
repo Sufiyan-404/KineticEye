@@ -1,3 +1,4 @@
+import { depthOutcome } from "./measurementQuality.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { overlayPlan } from "./liveOverlay.ts";
@@ -39,4 +40,12 @@ test("advanced quality is optional and storage preserves honest coverage and tru
   assert.equal(series.evicted_samples,500);
   assert.equal(series.boundaries_truncated,true);
   assert.equal(series.samples[0].angles.elbow_angle,undefined);
+});
+
+test("only an explicit measured depth result can pass, independent of display rounding", () => {
+  const pass = "Depth target met under the configured 90° rule";
+  assert.equal(depthOutcome(pass, 89.99), "met");
+  assert.equal(depthOutcome(pass, null), "unknown");
+  assert.equal(depthOutcome("Depth unavailable", 89), "unknown");
+  assert.equal(depthOutcome("Depth target not reached under the configured 90° rule", 90.03), "missed");
 });

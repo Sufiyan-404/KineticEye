@@ -46,7 +46,8 @@ def frames(path, limit):
         for index in range(limit):
             yield image, index / 30
         return
-    capture = cv2.VideoCapture(str(path))
+    from video_analysis_demo import open_video
+    capture = open_video(path)
     try:
         if not capture.isOpened():
             raise ValueError("Could not open the source video.")

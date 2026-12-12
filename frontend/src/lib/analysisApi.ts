@@ -12,6 +12,8 @@ export interface WorkoutTelemetry {
   pose_engine?: string | null;
   pose_device?: string | null;
   pose_config?: string | null;
+  start_notice?: string;
+  display_rotation_degrees?: number;
   measurement_limitations?: string[];
   completed_repetitions: number;
   session_duration_seconds: number | null;

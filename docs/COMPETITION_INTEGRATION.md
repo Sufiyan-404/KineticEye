@@ -1,6 +1,8 @@
 # Competition integration and hardware acceptance
 
-The local `feat/competition-ai-integration` candidate combines Gemini checkpoint `e58f861b33b0511c1c3db5e8ea3abd5af4cb3e77` and YOLO checkpoint `03a874a75c310396bf8cd6bf0e35273deb6d7631` above development handover `e5406833a192bd66a1c9b42791f88b942f48ddf1`. The 15 Gemini and 28 YOLO paths match both the old workspace manifests and the published handover. The optional historical YOLO ref `0622aeca1f08a36dbeaa7688686d859badda0ba4` requires the private recovery bundle. [Checkpoint recovery](CODEX_HANDOVER.md)
+The `feat/competition-ai-integration` candidate combines Gemini checkpoint `e58f861b33b0511c1c3db5e8ea3abd5af4cb3e77` and YOLO checkpoint `03a874a75c310396bf8cd6bf0e35273deb6d7631` above development handover `e5406833a192bd66a1c9b42791f88b942f48ddf1`. The 15 Gemini and 28 YOLO paths match both the old workspace manifests and the published handover. The optional historical YOLO ref `0622aeca1f08a36dbeaa7688686d859badda0ba4` requires the private recovery bundle. [Checkpoint recovery](CODEX_HANDOVER.md)
+
+**Start here** · [Exhibition rehearsal, hardware commands and rollback](EXHIBITION_ACCEPTANCE.md). The latest approved calibration baseline is `05f0d5c3fa0300a879bac87652f53c8c04aee001`. The 17D changes below require separate review.
 
 ## Competition configurations
 
@@ -10,7 +12,7 @@ The local `feat/competition-ai-integration` candidate combines Gemini checkpoint
 | B. Online AI-enhanced | MediaPipe CPU and explicitly consented Gemini | Use after the free-only project and one-call smoke are verified. The app falls back to rule-based coaching on provider failure. |
 | C. Experimental accelerated | YOLO26n-Pose and rule-based coaching initially | Local benchmark and rehearsal. Use Gemini independently after B passes. Licensing and physical acceptance are pending. |
 
-The live and recorded **Advanced pose settings** choose the pose engine. **The Eye** controls coaching consent independently. YOLO squat Ghost Trainer alignment requires heel and toe landmarks unavailable from the COCO model. Its reliable side-view angles and skeleton remain available. The competition demo continues to request MediaPipe. Engine failure ends the attempt. A recorded error or fatal live engine change cannot save a completed workout with mixed provenance. Historical records retain their original engine and measurement settings. [Engine behavior and limitations](YOLO_POSE.md) · [Gemini consent, masked activation and one-call smoke](THE_EYE.md)
+The live and recorded **Pose engine** controls choose the pose engine. **The Eye** controls coaching consent independently. YOLO squat Ghost Trainer alignment requires heel and toe landmarks unavailable from the COCO model. Its reliable side-view angles and skeleton remain available. The competition demo continues to request MediaPipe. Engine failure ends the attempt. A recorded error or fatal live engine change cannot save a completed workout with mixed provenance. Historical records retain their original engine and measurement settings. [Engine behavior and limitations](YOLO_POSE.md) · [Gemini consent, masked activation and one-call smoke](THE_EYE.md)
 
 ## Dell Windows baseline and rollback
 
@@ -18,12 +20,12 @@ The live and recorded **Advanced pose settings** choose the pose engine. **The E
 
 The operator tested the same `frontend/public/images/pushup-form-reference.webp` on a Dell i5-1135G7, Intel Iris Xe, 8 GB RAM, Windows x64 and Python 3.12.10. Each CPU configuration used eight warm-up frames followed by 60 measured frames. Every run detected a person and covered the required joint chain on 100% of measured frames, with zero repetitions. The OpenVINO CPU 320 export succeeded and measured 11.6 MB.
 
-| Engine | Inference median / p95 (ms) | End-to-end median (ms) | Effective FPS | Peak process MiB |
+| Engine | Inference median / p95 (ms) | End-to-end median / p95 (ms) | Effective FPS | Peak process MiB |
 | --- | ---: | ---: | ---: | ---: |
-| MediaPipe CPU | 23.913 / 28.066 | 28.289 | 34.29 | 203.8 |
-| YOLO PyTorch CPU 320 | 42.133 / 51.208 | 58.310 | 17.36 | 342.8 |
-| YOLO PyTorch CPU 640 | 103.913 / 119.627 | 123.965 | 8.14 | 379.9 |
-| YOLO OpenVINO CPU 320 | 15.543 / 22.579 | 28.272 | 34.12 | 410.4 |
+| MediaPipe CPU | 23.913 / 28.066 | 28.289 / 33.519 | 34.29 | 203.8 |
+| YOLO PyTorch CPU 320 | 42.133 / 51.208 | 58.310 / 68.118 | 17.36 | 342.8 |
+| YOLO PyTorch CPU 640 | 103.913 / 119.627 | 123.965 / 143.511 | 8.14 | 379.9 |
+| YOLO OpenVINO CPU 320 | 15.543 / 22.579 | 28.272 / 34.297 | 34.12 | 410.4 |
 
 These figures describe a stationary fixture. Live webcam throughput, moving-joint accuracy and Iris Xe acceleration require separate evidence. Keep MediaPipe CPU as the default. OpenVINO CPU 320 is a viable optional rehearsal profile with higher memory use. Keep measurements from different configurations separate.
 
@@ -35,35 +37,7 @@ The counter requires a stable top, a supported bottom and a return. Reaching the
 
 ### Rollback
 
-Use the published offline checkpoint in a worktree alongside the experimental checkout. Clone once from the private repo if needed. In an existing checkout that has fetched the phase-2 history, run the following in PowerShell. Use the same local frontend origin throughout to keep access to existing browser-local workouts.
-
-```powershell
-git fetch origin feat/phase-2-integration
-git worktree add --detach ..\KineticEye-stable 187c537e03ad970ca3c4972228b7141581bd5a38
-Set-Location ..\KineticEye-stable
-py -3.12 -m venv .venv
-$stablePy = '.\.venv\Scripts\python.exe'
-& $stablePy -m pip install -r requirements.txt
-& $stablePy -m pip check
-$env:KINETICEYE_AI_ENABLED = 'false'
-$env:KINETICEYE_EYE_PROVIDER = 'off'
-$env:KINETICEYE_COACH_PROVIDER = 'off'
-$env:KINETICEYE_POSE_ENGINE = 'mediapipe'
-$env:KINETICEYE_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'
-& $stablePy -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000 --ws-max-size 2097152 --ws-max-queue 4
-```
-
-In a second PowerShell terminal, from the same checkout root, run the frontend. Reuse these commands from the candidate checkout when testing it.
-
-```powershell
-Set-Location frontend
-pnpm install --frozen-lockfile
-$env:VITE_API_BASE_URL = 'http://127.0.0.1:8000'
-$env:VITE_OFFLINE_DEMO = 'true'
-pnpm dev --host 127.0.0.1 --port 5173 --strictPort
-```
-
-Open `http://127.0.0.1:5173/`. In a third terminal, use `Invoke-RestMethod http://127.0.0.1:8000/health` and `Invoke-RestMethod http://127.0.0.1:8000/eye/status`. The stable Eye status should show `hostedAvailable: false`. For rollback, stop both candidate servers, close the experimental terminals to clear their environment values, and start both services from the stable worktree. Keep both Python environments and the cached demo available until the competition is over. The stable checkpoint predates YOLO provenance fields. Export any experimental history you need from candidate Settings before switching and retain browser storage.
+Restart configuration A in a fresh terminal. For a code rollback use the clean detached 17C checkpoint in [the rehearsal guide](EXHIBITION_ACCEPTANCE.md#6-physical-checks-and-fallback). Keep the same local frontend origin for access to saved workouts.
 
 ## Dell Windows experimental profiles
 
@@ -97,7 +71,7 @@ For an app run, select a size variable of `320` or `640` and use the matching ex
 ## RTX 3050 and macOS
 
 - **RTX 3050 Windows.** Record `nvidia-smi` device, driver, reported CUDA support and total/free VRAM. Choose the PyTorch build compatible with the actual driver, then check `torch.version.cuda`, `torch.cuda.is_available()` and device properties. Run independent FP32 checks at 320 and 640. Capture peak process RSS and VRAM under each size. Try FP16 only after both FP32 checks and a device-specific parity run. [Exact CUDA commands](YOLO_POSE.md#rtx-3050-cuda)
-- **macOS.** Check `uname -m` and the Python architecture. Begin with the stable MediaPipe Python 3.12 startup and confirm local camera permission and one recorded run. On native Apple Silicon, try YOLO CPU after the isolated install passes `pip check`, then MPS only if PyTorch reports it available and a benchmark confirms it actually ran. Use the MediaPipe baseline on Intel with this pin set. [Stable macOS commands](PHYSICAL_ACCEPTANCE.md#start-chrome-acceptance) · [Optional CPU and MPS commands](YOLO_POSE.md#macos-terminal)
+- **macOS.** Check `uname -m` and the Python architecture. Begin with the stable MediaPipe Python 3.12 startup and confirm local camera permission and one recorded run. On native Apple Silicon, try YOLO CPU after the isolated install passes `pip check`, then MPS only if PyTorch reports it available and a benchmark confirms it actually ran. Intel lacks a matching pinned jaxlib wheel. [Stable macOS checks](EXHIBITION_ACCEPTANCE.md#7-other-machines--only-after-a-works) · [Optional CPU and MPS commands](YOLO_POSE.md#macos-terminal)
 
 ## Physical accuracy and performance comparison
 
@@ -111,7 +85,7 @@ revision,device,driver,clip_id,sha256,analysis_mode,exercise,side,cadence,engine
 
 Verify posture gates, angle arcs and waveforms, corrective practice, voice, profile settings, saved history, The Eye, and fresh and cached demo flows on the target laptop. The Cloud smoke uses stationary stock reference fixtures and establishes transport and zero-rep behavior. Moving-clip accuracy and laptop performance remain pending. [Physical acceptance checklist](PHYSICAL_ACCEPTANCE.md)
 
-## Cloud verification and resource findings
+## Historical integration verification and resource findings
 
 The YOLO checkpoint applied cleanly. The merged API documentation describes both features. The Eye accepts the optional workout pose fingerprint and matches source, engine, device, configuration and scoring version for comparisons. Gemini's adapter, consent gate, bounded data envelope, deterministic fallback and profile handling remained in place. The optional pose environment and model artifacts stayed outside the default dependency set and Git.
 
@@ -154,3 +128,30 @@ OpenVINO 320 throughput varied by fixture and was faster than MediaPipe for this
 - Review Ultralytics AGPL, model-use terms and distribution or network-service obligations before wider use. Keep weights, exports and the optional environment outside Git. [Licensing](YOLO_POSE.md)
 - Verify provider free-only entitlement and the terms for unpaid Gemini data before the synthetic smoke. Keep keys backend-only, use consent, and keep one process when relying on the modeled budgets. Browser-local profiles do not provide authenticated user isolation. Uploads use temporary disk storage with normal, error and cancellation cleanup. An abrupt termination can leave temporary files. [Provider privacy and budgets](THE_EYE.md) · [Local data](LOCAL_PROFILES.md)
 - Confirm the actual Render service allocation and measure the complete app under comparable limits before considering hosting. Rehearse and operate locally in the meantime.
+
+## 17D review · 12 December 2026
+
+**Implemented.** React sends an MP4 to FastAPI or one sampled JPEG at a time over WebSocket. The chosen pose adapter maps back to image coordinates. A deterministic per-exercise tracker checks anatomical side, support, timing, displacement and phase before advancing. Telemetry supplies counts, time estimates, sampled angles and provisional scores. Browser-local history keeps engine, device, source, configuration and scoring provenance. The Eye ranks vetted guidance. Hosted selection requires consent and cannot change measurements.
+
+**Operator-tested on Windows.** The `gemini-3.5-flash-lite` diagnostic succeeded in 1,469 ms with HTTP 200, STOP, one text part including a signature and two distinct accepted cues. The website retained zero reps and a 1.933 s analyzed interval for the synthetic blank clip. The project limits reported were 15 RPM, 250,000 TPM and 500 RPD. The default process caps are 10 RPM, 30,000 estimated TPM, 400 RPD, one concurrent request and 1,024 output tokens. The rehearsal limits this further to a single attempt. Quotas and unpaid service terms may change. No real Cloud call was used.
+
+**Cloud-tested.** The private 17C evaluation used five CPU profiles on six development clips. VIDEO 3 had eleven operator-confirmed returns. Recording began below the 155° arming gate. The first stable tops at frames 41 and 43 enabled ten later counts. The final descent had no return. At frame 592 the two estimates were 61.61° and 98.09°. Smoothing and coordinate rounding could not explain the gap. Different projected landmarks remain the leading explanation. PyTorch and OpenVINO at matching sizes agreed closely, but both 640 profiles missed a movement in VIDEO 6. No model is a reference standard.
+
+In 17D the OpenCV decoder enables its display transform when a right-angle tag is exposed and auto-orientation is off. No second pixel rotation occurs. The Chromium display and corrected input for VIDEO 1 are 576×1024. Of 466 frames, eligible posture changed from zero to 384 with MediaPipe and 461 with OpenVINO 320. Both counts changed from zero to two, with different depth estimates. Only VIDEO 3 has a verified manual label. Clips 2–6 retained 7, 10, 0, 0 and 10 counts with each primary profile. The five shallow excursions and the clipped movement remain uncounted. Missing, erroneous or unavailable metadata can still leave a sideways input. Export an upright MP4 in that case.
+
+Live guidance distinguishes an initial hold from confirmed readiness. Discarded camera frames due to processing errors now interrupt open cycles. Delayed results cannot refresh expired pose guidance. The UI distinguishes unavailable depth from a measured target pass. Angle displays are rounded estimates. Form scores, camera confidence and coverage cannot establish anatomical accuracy.
+
+The local review passed **584 backend and 56 frontend tests**, TypeScript, the production build and both environment dependency checks. Chromium exercised the two primary engines, a synthetic camera, mock Gemini consent and revocation, local storage, narrow layouts and a loaded offline cached report. Stationary CPU smokes passed on MediaPipe, PyTorch 320 and OpenVINO 320. No measurements establish a general speedup. The Dell results above support configuration A. The prior API peak of 536.5 MiB for MediaPipe and the historical API peaks above preclude inferring free-host capacity from inference alone.
+
+### Public release remains blocked
+
+- [PyPA PYSEC-2026-1805](https://github.com/pypa/advisory-database/blob/main/vulns/protobuf/PYSEC-2026-1805.yaml) and [GitHub GHSA-7gcm-g887-7qv7](https://github.com/advisories/GHSA-7gcm-g887-7qv7) describe a Python `ParseDict` recursion depth bypass with nested protobuf Any messages. The affected ranges are below 5.29.6 and 6.30.0rc1 through 6.33.4. Both stacks pin 4.25.9. [MediaPipe 0.10.21](https://pypi.org/pypi/mediapipe/0.10.21/json) requires ≥4.25.3 and <5. The [1.4.0 wheel](https://pypi.org/project/mediapipe/1.4.0/#files) inspected on Linux lacks `mp.solutions.pose`. No compatible patched drop-in was established. Never override the pin in the working environment. Validate a detector migration separately after freeze.
+- No direct application use of `ParseDict` or entry point for arbitrary protobuf JSON was found. Transitive reachability is unverified. Restrict to trusted local files and loopback. Keep origin checks, request caps, temporary storage cleanup and a single operator. Dependency consistency cannot establish security. Independently assess public request isolation, native decode memory, concurrency, uploaded-data handling and crash cleanup before hosting.
+- The [Ultralytics licensing overview](https://github.com/ultralytics/ultralytics#-license), [vendor FAQ](https://github.com/ultralytics/ultralytics/blob/main/docs/en/help/FAQ.md) and [AGPL text](https://github.com/ultralytics/ultralytics/blob/main/LICENSE) warrant a separate review of model rights, exports, covered combined works, distribution and corresponding source for remote users of modified versions. The vendor distinguishes open-source and Enterprise use. A private repository or college venue does not establish permission. Keep YOLO private, exclude weights and binaries, and obtain a license assessment before any broader demonstration, distribution or service. No legal clearance is claimed.
+
+### Freeze by 15 December · exhibition 17 December
+
+- [ ] Approve and verify the exact candidate, then record a known-good rollback SHA. Close unrelated applications and rehearse a cold start.
+- [ ] Independently label full recorded and live sets of five for both exercises. Log incomplete, shallow and interrupted attempts separately. Check selected side, alignment, camera latency and speech on the Dell.
+- [ ] Rehearse A without internet and open both cached cases with the backend stopped. Keep synthetic data for any optional consent demonstration. Clear only disposable profile data.
+- [ ] Keep C, CUDA, MPS and Iris Xe experimental. Defer angle offsets, threshold changes, partial-count metrics, hardware tuning, public deployment and dependency migration. Do not describe coaching as clinical assessment.

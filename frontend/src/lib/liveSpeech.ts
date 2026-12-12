@@ -111,11 +111,11 @@ export class WorkoutVoice {
     const lost = state === "lost" || state === "tracking" || state === "framing";
     const wasLost = this.previous === "lost" || this.previous === "tracking" || this.previous === "framing";
     const measuring = state === "ready" || state === "active";
-    if (state !== "ready") this.queue.discard("ready");
-    if (!lost) this.queue.discard("tracking");
+    if (state !== "ready") this.queue.discard("ready", true);
+    if (!lost) this.queue.discard("tracking", true);
     if (!measuring) this.queue.discard("milestone");
     if (!correction || this.correction?.key !== correction.key) {
-      this.queue.discard("form", lost);
+      this.queue.discard("form", !measuring);
       this.correction = correction ? {key: correction.key, since: now, offered: false} : null;
     }
     if (lost && !wasLost) {
@@ -131,7 +131,7 @@ export class WorkoutVoice {
       this.milestone = reached;
       this.queue.offer({key: `milestone-${reached}`, kind: "milestone", text: `${reached} repetitions.`});
     }
-    if (state === "ready" && this.previous !== "ready" && this.previous !== "active") {
+    if (state === "ready" && count === 0 && this.previous !== "ready" && this.previous !== "active") {
       this.queue.offer({key: "ready", kind: "ready", text: "Ready to begin."});
     }
     this.previous = state;

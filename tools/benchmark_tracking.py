@@ -68,13 +68,14 @@ def fixture_results(path):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "person2" / "src"))
     from pose_adapter import create_person1_detector, pose_data_to_landmarks
     from workout_telemetry import WorkoutAnalysis
+    from video_analysis_demo import open_video
 
     outputs = {}
     completed = {}
     comparable = {}
     for smooth in (True, False):
         label = "MediaPipe baseline" if smooth else "MediaPipe smoothing off (diagnostic)"
-        capture = cv2.VideoCapture(str(path))
+        capture = open_video(path)
         detector = create_person1_detector(static_image_mode=False, model_complexity=1, smooth_landmarks=smooth)
         filters = {key: LandmarkFilter(key) for key in MODES} if not smooth else {}
         points = {key: {} for key in (label, *filters)}

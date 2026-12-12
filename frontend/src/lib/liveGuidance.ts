@@ -2,7 +2,7 @@ import type { Exercise } from "./analysisApi";
 import type { OverlayPose, Rating, VisualFeedback } from "./liveOverlay";
 
 export type Guidance = "waiting" | "framing" | "side" | "starting" | "ambiguous" |
-  "tracking" | "lost" | "ready" | "active" | "shallow" | "delayed";
+  "tracking" | "lost" | "holding" | "ready" | "active" | "shallow" | "delayed";
 
 const jointNames = {
   pushup: ["shoulder", "elbow", "wrist", "hip", "ankle"],
@@ -29,15 +29,19 @@ export function cameraGuidance(report: Pick<OverlayPose, "width" | "height" | "l
   if (report.posture_status === "ambiguous") return "ambiguous";
   if (report.readiness === "ready") return "ready";
   if (report.readiness === "active") return "active";
+  if (report.readiness === "positioning" && report.phase === (exercise === "squat" ? "STANDING" : "TOP")) {
+    return "holding";
+  }
   if (report.readiness === "positioning") return "starting";
   return "waiting";
 }
 
 export function guidanceText(state: Guidance, joints: string, starting: string) {
   switch (state) {
-    case "waiting": return "Position your body within the frame.";
+    case "waiting": return "Acquiring pose. Keep your whole body in frame.";
     case "framing": return "Required joints are near the edge. Step back or reframe.";
-    case "tracking": return `Counting paused. Keep your ${joints} clearly visible from the side.`;
+    case "tracking": return `Person detected. Counting paused. Show your ${joints} from the side.`;
+    case "holding": return "Starting position detected. Hold steady until ready.";
     case "lost": return "Tracking lost. Return to a stable starting position.";
     case "side": return "Counting paused. Turn side-on to the camera.";
     case "starting": return starting;

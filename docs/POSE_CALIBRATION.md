@@ -6,22 +6,19 @@ The outputs include private time series, selected joint coordinates, confidence 
 
 ## Windows PowerShell
 
-For local review of the unpublished changes, save the private source-only `KineticEye-Pose-17C.zip` to Downloads. This copy runs outside your competition checkout. From a checkout that already contains the calibration changes you can instead set `$tool` to its `tools\pose_calibration.py` and skip extraction. Use a fresh terminal. Supply the folder containing the six original files when prompted.
+Use the [approved checkout](EXHIBITION_ACCEPTANCE.md) and a fresh terminal. Supply the local folder holding the original six clips when prompted. The 17D decoder honors quarter-turn display tags when exposed by OpenCV. It never infers orientation from portrait dimensions. Check that tagged inputs decode upright before interpreting traces. Compare traces only when the decoder and dimensions agree.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $repo = 'D:\Desktop\KineticEye-Competition'
-$mp = 'D:\Desktop\KineticEye-Phase-2.venv\Scripts\python.exe'
-if (!(Test-Path -LiteralPath $mp)) { $mp = 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe' }
+$mp = 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe'
 $yp = Join-Path $repo '.venv-yolo\Scripts\python.exe'
 $pt = Join-Path $repo 'weights\yolo26n-pose.pt'
 $ov = Join-Path $repo 'weights\yolo26n-pose_openvino_model'
 $run = Join-Path $env:LOCALAPPDATA ("KineticEye\Private-" + [guid]::NewGuid().ToString('N'))
-$src = Join-Path $run 'source'
 $out = Join-Path $run 'results'
-$zip = Join-Path $HOME 'Downloads\KineticEye-Pose-17C.zip'
-Expand-Archive -LiteralPath $zip -DestinationPath $src
-$tool = Join-Path $src 'tools\pose_calibration.py'
+New-Item -ItemType Directory -Path $run -Force | Out-Null
+$tool = Join-Path $repo 'tools\pose_calibration.py'
 $clips = (Read-Host 'Local folder containing VIDEO 1.mp4 through VIDEO 6.mp4').Trim('"')
 $videos = @(1..6 | ForEach-Object { Join-Path $clips "VIDEO $_.mp4" })
 foreach ($file in (@($mp,$yp,$pt,$ov,$tool) + $videos)) {

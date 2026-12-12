@@ -230,6 +230,8 @@ def classify_video_error(message: str) -> ApiError:
 
     The message itself is NEVER sent to the client (it can contain file paths).
     """
+    if message.startswith("Video rotation unsupported"):
+        return ApiError(422, "unsupported_rotation", "Export an upright MP4 without a rotation tag and retry.")
     lowered = message.lower()
     if any(phrase in lowered for phrase in UNREADABLE_VIDEO_PHRASES):
         return ApiError(

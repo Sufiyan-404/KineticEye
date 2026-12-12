@@ -21,7 +21,7 @@ from form_analyzer import (BOTTOM_ELBOW_MAX_ANGLE, DEPTH_ELBOW_MAX_ANGLE, PHASE_
                            TOP_ELBOW_MIN_ANGLE)
 from pose_engine import PoseConfig, REQUIRED_JOINTS
 from repetition_counter import STATE_COMING_UP, STATE_GOING_DOWN, STATE_WAITING_FOR_TOP
-from video_analysis_demo import VideoOptions, _collect_frames
+from video_analysis_demo import VideoOptions, _collect_frames, open_video
 
 
 class Trace:
@@ -167,7 +167,7 @@ def overlays(video, traces, frames, out):
         raise ValueError("Overlay source differs from trace")
     if min(frames) < 0 or max(frames) >= len(traces[0]["rows"]):
         raise ValueError("Overlay frame outside recording")
-    cap = cv2.VideoCapture(str(video))
+    cap = open_video(video)
     try:
         for n in range(max(frames) + 1):
             ok, image = cap.read()

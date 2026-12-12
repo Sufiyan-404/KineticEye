@@ -1101,3 +1101,12 @@ input::placeholder { color: #566164; }
 }
 .profile-reduced-motion :is(.kinetic-cursor-ui, .typing-cursor) { display: none !important; }
 .profile-reduced-motion :is(.reveal, .portal-arrival) { clip-path: none; opacity: 1; transform: none; filter: none; }
+
+.pose-choice { color: #b8d2c6; margin-bottom: 1rem; }
+.pose-choice small { display: block; overflow-wrap: anywhere; }
+.review-exercise-choice, .review-exercise-choice select, .live-coaching-controls label,
+.live-coaching-controls select { min-width: 0; max-width: 100%; }
+.review-analysis :is(input, button, select):focus-visible, .eye-coach :is(input, button, select, textarea):focus-visible {
+  outline: 2px solid #81ffd2;
+  outline-offset: 3px;
+}

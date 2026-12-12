@@ -34,3 +34,11 @@ export function cleanMovementQuality(input: unknown, reps: number): MovementQual
   });
   return {trend_status: quality.trend_status, completed_rep_metrics: Object.fromEntries(entries)};
 }
+
+// The server applies the rule before display rounding. Never infer a pass from silence.
+export function depthOutcome(status: string, minimum: number | null) {
+  if (!Number.isFinite(minimum)) return "unknown";
+  if (/^depth target met under the configured /i.test(status)) return "met";
+  if (/depth target not reached|did not meet.*depth|did not meet.*90|target not reached/i.test(status)) return "missed";
+  return "unknown";
+}

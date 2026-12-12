@@ -92,6 +92,31 @@ test("guidance distinguishes edge, missing confidence, unsupported view and stal
   assert.equal(signal.update("active", 780, 380), "active");
 });
 
+test("a starting position is distinct from backend readiness for both exercises", () => {
+  for (const [exercise, phase] of [["pushup", "TOP"], ["squat", "STANDING"]]) {
+    const holding = {...pose, phase, readiness: "positioning"};
+    assert.equal(cameraGuidance(holding, exercise, true), "holding");
+    assert.equal(cameraGuidance({...holding, readiness: "ready"}, exercise, true), "ready");
+    assert.equal(cameraGuidance({...holding, detected: false}, exercise, true), "waiting");
+    assert.equal(cameraGuidance({...holding, landmarks: {}}, exercise, true), "tracking");
+    assert.equal(cameraGuidance(holding, exercise, false), "delayed");
+  }
+});
+
+test("stale readiness and recovered tracking interrupt speech without restarting after a rep", () => {
+  const fixture = speech();
+  const voice = new WorkoutVoice(fixture.queue);
+  voice.observe("ready", 0, null, 0);
+  voice.observe("delayed", 0, null, 300);
+  assert.equal(fixture.cancelled, 1);
+  fixture.time(2000);
+  voice.observe("lost", 1, null, 2000);
+  fixture.time(18000);
+  voice.observe("ready", 1, null, 18000);
+  assert.equal(fixture.cancelled, 2);
+  assert.deepEqual(fixture.spoken, ["Ready to begin.", "Tracking paused. Reframe your body."]);
+});
+
 function speech() {
   let now = 0, enabled = true, cancelled = 0;
   const spoken = [];

@@ -127,3 +127,33 @@ def test_finish_includes_frames_since_last_periodic_snapshot(monkeypatch):
             assert reply["workout"]["tracking"]["frames"] == 2
             assert reply["workout"]["session_duration_seconds"] == 0.25
             assert reply["workout"]["completed_repetitions"] == 0
+
+
+def test_decode_failure_interrupts_armed_cycle(monkeypatch):
+    detector = Detector()
+    clock = [1.]
+    monkeypatch.setattr(live_ws, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
+    with TestClient(create_app()) as client:
+        with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            sample(ws, detector, clock, "left", "top", 4)
+            sample(ws, detector, clock, "left", "bottom", 4)
+            ws.send_bytes(b"corrupt")
+            assert ws.receive_json()["type"] == "error"
+            assert sample(ws, detector, clock, "left", "top", 4)["repetitions"] == 0
+
+
+def test_unexpected_processing_detail_stays_private(monkeypatch, caplog):
+    def fail(self, data):
+        raise ValueError("private-fixture-detail")
+
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: Detector())
+    monkeypatch.setattr(live_ws.Session, "process", fail)
+    with TestClient(create_app()) as client:
+        with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_json({"type": "frame", "id": 1})
+            ws.send_bytes(FRAME)
+            assert ws.receive_json() == {"type": "error", "message": "Frame processing failed", "frame_id": 1}
+    assert "private-fixture-detail" not in caplog.text

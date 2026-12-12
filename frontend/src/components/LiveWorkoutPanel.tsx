@@ -85,6 +85,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
   const finishTimer = useRef<number | undefined>(undefined);
   const [finishing, setFinishing] = useState(false);
   const [running, setRunning] = useState(false);
+  const [connectedEngine, setConnectedEngine] = useState<string>();
+  const noSquatReference = exercise === "squat" && (connectedEngine ?? engine) === "yolo";
   const [status, setStatus] = useState("Not connected");
   const [error, setError] = useState("");
   const [analysis, setAnalysis] = useState<Readout | null>(null);
@@ -112,6 +114,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     clearTimeout(finishTimer.current);
     setFinishing(false);
     setRunning(false);
+    setAnalysis(null);
+    setWorkout(null);
+    setConnectedEngine(undefined);
     if (interval.current != null) clearInterval(interval.current);
     interval.current = null;
     clearTimeout(captureTimer.current);
@@ -145,6 +150,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     }
     finishPending.current = true;
     setFinishing(true);
+    setAnalysis(null);
     setStatus("Finalizing workout…");
     clearTimeout(captureTimer.current);
     clearTimeout(overlayTimer.current);
@@ -198,7 +204,6 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     let firstPoseSeen = false;
     let analyzedFrames = 0;
     let lastMeasurementAt = startedAt;
-    let guidance = new StableSignal<Guidance>("waiting");
     let visualCue = new StableSignal<string | null>(null);
     let announcements = new WorkoutVoice(voiceQueue);
     let hadPose = false;
@@ -319,6 +324,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           lastCameraFrameAt = performance.now();
           session.current?.start();
           pending.current = null;
+          setConnectedEngine(reply.pose_engine);
           setStatus(`Connected · ${poseEngineLabel(reply.pose_engine, reply.pose_device)}`);
           scheduleCapture();
           if (import.meta.env.DEV) {
@@ -340,8 +346,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           if (rawGuidance === "ready" || rawGuidance === "active") hadPose = true;
           if (rawGuidance === "waiting" && hadPose) rawGuidance = "lost";
           const working = rawGuidance === "ready" || rawGuidance === "active";
-          const stable = guidance.update(rawGuidance, receivedAt, working ? 380 : 220);
-          const confident = fresh && usableForFeedback(report.measurement_confidence);
+          const confident = fresh && report.detected && usableForFeedback(report.measurement_confidence);
           const correction = working && confident ? strongestCorrection(report.visual_feedback) : null;
           const targeted = practice && confident ? report.visual_feedback?.ratings[practice.signal] : correction?.rating;
           const target = working && fresh && (correctionsEnabled.current || practice) && targeted &&
@@ -349,20 +354,14 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           if (!target) visualCue = new StableSignal<string | null>(null);
           const stableCue = visualCue.update(target, receivedAt, 260);
           const cueText = target && stableCue === target ? targeted?.text ?? null : null;
-          if (fresh) {
-            announcements.observe(stable, report.repetitions, correction && {
-              key: correction.key, text: correction.rating.text,
-            }, receivedAt);
-          } else {
-            voiceQueue.discard("form", true);
-            voiceQueue.discard("ready");
-            voiceQueue.discard("tracking");
-            voiceQueue.discard("milestone");
-          }
+          announcements.observe(rawGuidance, report.repetitions, correction && {
+            key: correction.key, text: correction.rating.text,
+          }, receivedAt);
+          if (report.workout) setWorkout(report.workout);
           if (receivedAt - lastReadoutAt >= READOUT_INTERVAL_MS ||
-              lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== stable ||
+              lastReadout?.repetitions !== report.repetitions || lastReadout.guidance !== rawGuidance ||
+              (fresh && (lastReadout.confidence !== report.measurement_confidence || lastReadout.detected !== report.detected)) ||
               lastReadout.targeted !== cueText) {
-            if (report.workout) setWorkout(report.workout);
             const observations = confident ? [...new Set(
               Object.values(report.visual_feedback?.ratings ?? {}).flatMap(rating => (
                 rating && rating.level !== "within"
@@ -370,7 +369,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
               )),
             )].slice(0, 3) : [];
             lastReadout = {repetitions: report.repetitions, phase: fresh ? report.phase : "—",
-              detected: fresh && report.detected, angles: confident ? report.angles : {}, guidance: stable, observations,
+              detected: fresh && report.detected, angles: confident ? report.angles : {}, guidance: rawGuidance, observations,
               targeted: cueText, confidence: fresh ? report.measurement_confidence : undefined};
             lastReadoutAt = receivedAt;
             setAnalysis(lastReadout);
@@ -384,20 +383,18 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
             const arrow = cueText && stableCue === "hip_angle" ? alignmentArrow(report, exercise, fresh) : null;
             drawOverlay(canvas.current, report, exercise, sent.width, sent.height,
               overlayScale(sent.width, sent.height, report.width, report.height), mirror.current, reference, arrow);
+          } else {
+            clearOverlay(canvas.current);
+          }
+          if (fresh) {
             overlayTimer.current = window.setTimeout(() => {
               clearOverlay(canvas.current);
               visualCue = new StableSignal<string | null>(null);
-              setAnalysis(previous => previous?.confidence || previous?.targeted
-                ? {...previous, targeted: null, confidence: undefined, angles: {}, observations: []} : previous);
-              if (lastReadout?.confidence || lastReadout?.targeted) {
-                lastReadout = {...lastReadout, targeted: null, confidence: undefined, angles: {}, observations: []};
-              }
-              voiceQueue.discard("form");
-              voiceQueue.discard("ready");
-              voiceQueue.discard("tracking");
-            }, lifetime);
-          } else {
-            clearOverlay(canvas.current);
+              announcements.observe("delayed", report.repetitions, null, performance.now());
+              lastReadout = {repetitions: report.repetitions, guidance: "delayed", detected: false,
+                phase: "—", targeted: null, angles: {}, observations: []};
+              setAnalysis(lastReadout);
+            }, overlayLifetime(capturedAt, performance.now()));
           }
           if (import.meta.env.DEV) {
             const overlayDrawnAt = performance.now();
@@ -435,13 +432,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         } else if (reply.type === "reset") {
           if (!resetPending.current) return;
           resetPending.current = false;
-          if (preparationCameraOpening()) {
-      setError("Finish the camera permission prompt from setup, then try again.");
-      return;
-    }
-    session.current = newWorkoutSession(exercise, "live");
+          session.current = newWorkoutSession(exercise, "live");
           session.current.start();
-          guidance = new StableSignal<Guidance>("waiting");
+          setError("");
           visualCue = new StableSignal<string | null>(null);
           announcements = new WorkoutVoice(voiceQueue);
           hadPose = false;
@@ -464,6 +457,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
             pending.current = null;
             clearTimeout(overlayTimer.current);
             clearOverlay(canvas.current);
+            lastReadout = null;
+            setAnalysis(null);
+            visualCue = new StableSignal<string | null>(null);
+            announcements.observe("lost", 0, null, performance.now());
             scheduleCapture();
           }
         }
@@ -573,7 +570,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
       </div>
       <aside className="live-guide" aria-label="Camera setup checklist">
         <small>BEFORE YOU START</small><h2>Set up your camera</h2>
-        <ol><li><span>01</span>Position the camera to your side, not directly in front.</li><li><span>02</span>Keep your {details.joints} visible.</li><li><span>03</span>{details.ready} Move at a controlled pace.</li></ol>
+        <ol><li><span>01</span>Position the camera to your side, not directly in front.</li><li><span>02</span>Keep your {details.joints} visible.</li><li><span>03</span>{details.ready} Wait for “Ready to begin” before lowering.</li></ol>
       </aside>
     </div>
     <fieldset className="live-coaching-controls">
@@ -607,7 +604,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     </div>}
     <fieldset className="live-coaching-controls">
       <legend>Coaching preferences</legend>
-      <label><input type="checkbox" checked={showGhost} onChange={event => {
+      <label><input type="checkbox" disabled={noSquatReference} checked={showGhost && !noSquatReference} onChange={event => {
         ghostEnabled.current = event.target.checked;
         setShowGhost(ghostEnabled.current);
         clearOverlay(canvas.current);
@@ -636,10 +633,12 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         ? "A local system voice is unavailable. Text coaching is available."
         : "Speech is unavailable in this browser. Text coaching is available."}</small>}
     </fieldset>
-    <p role="status" className="live-help">{status}</p>
-    {showGhost && <p className="live-help">{engine === "yolo" && exercise === "squat"
+    <p role="status" className="live-help">{finished && workout
+      ? `Session snapshot · ${poseEngineLabel(workout.pose_engine, workout.pose_device)}`
+      : status}</p>
+    {(noSquatReference || showGhost) && <p className="live-help">{noSquatReference
       ? "YOLO squat reference unavailable. The Ghost Trainer needs heel and toe landmarks."
-      : "The illustrative reference appears when the relevant joints and side-view phase are reliable."}</p>}
+      : "The dashed blue reference is illustrative. It appears when the relevant joints and side-view phase are reliable."}</p>}
     {running && analysis && <p role="status" className="live-help">{guidanceText(analysis.guidance, details.joints, details.ready)}</p>}
     {running && analysis?.confidence && <p className="live-help">{confidenceText[analysis.confidence]}</p>}
     {running && (analysis?.observations.length ?? 0) > 0 &&
@@ -649,11 +648,11 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     {error && <div role="alert" className="review-error">{error}</div>}
     <div className="live-camera" data-mirrored={mirrored}>
       <video ref={video} autoPlay playsInline muted aria-label="Webcam preview"
-        onResize={() => { clearTimeout(overlayTimer.current); clearOverlay(canvas.current); }} />
+        onResize={() => clearOverlay(canvas.current)} />
       <canvas ref={canvas} aria-hidden="true" />
       {!running && <div className="live-empty"><b>Ready when you are.</b><span>Start your camera to see the live skeleton and measurements.</span></div>}
-      <span className="live-chip">{analysis?.angles[exercise === "squat" ? "knee_angle" : "elbow_angle"] != null ? "● JOINT TRACKED" :
-        analysis?.detected ? "○ SHOW REQUIRED JOINTS" : "○ AWAITING POSE"}</span>
+      {running && <span className="live-chip">{analysis?.angles[exercise === "squat" ? "knee_angle" : "elbow_angle"] != null ? "● JOINT TRACKED" :
+        analysis?.detected ? "○ SHOW REQUIRED JOINTS" : "○ AWAITING POSE"}</span>}
       <span className="live-corner" aria-hidden="true">KINETICEYE / TRACKING</span>
     </div>
     <ul className="live-legend" aria-label="Skeleton feedback legend">
@@ -663,7 +662,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     <canvas ref={capture} style={{display:"none"}} aria-hidden="true" />
     <div className="live-section-head"><h2>Movement telemetry</h2><p>{finished ? "Session snapshot · provisional scoring" : "Live provisional measurements"}</p></div>
     <div className="live-metrics">
-      <article><small>REPETITIONS</small><strong>{analysis?.repetitions ?? "—"}</strong></article>
+      <article><small>REPETITIONS</small><strong>{(finished ? workout?.completed_repetitions : analysis?.repetitions) ?? "—"}</strong></article>
       <article><small>MOVEMENT PHASE</small><strong>{analysis?.phase ?? "—"}</strong></article>
       <article><small>{exercise === "squat" ? "KNEE ANGLE" : "ELBOW ANGLE"}</small><strong>{angle(analysis?.angles[exercise === "squat" ? "knee_angle" : "elbow_angle"])}</strong></article>
       <article><small>{exercise === "squat" ? "TRUNK INCLINATION" : "SHOULDER ANGLE"}</small><strong>{angle(analysis?.angles[exercise === "squat" ? "trunk_angle" : "shoulder_angle"])}</strong></article>

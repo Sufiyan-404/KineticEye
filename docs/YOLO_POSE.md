@@ -12,7 +12,7 @@ The same Phase 2 posture gate, repetition counter, and landmark overlay are used
 
 ### Website and saved workouts
 
-The live and recorded panels start on MediaPipe and show **Advanced pose settings**. `GET /pose-engines` advertises MediaPipe and, when enabled, one YOLO profile whose dependency, device and local path checks pass. Real inference initialization can still fail. Choose an engine before each workout. The WebSocket readiness reply or recorded result reports what actually ran. A failed startup can be retried with MediaPipe. Set the fallback environment variable only if an operator explicitly wants pre-analysis fallback. Engine failure during inference never swaps engines mid-session. The competition demo explicitly requests MediaPipe.
+The live and recorded panels start on MediaPipe and show the **Pose engine** selector. `GET /pose-engines` advertises MediaPipe and, when enabled, one YOLO profile whose dependency, device and local path checks pass. Real inference initialization can still fail. Choose an engine before each workout. The WebSocket readiness reply or recorded result reports what actually ran. A failed startup can be retried with MediaPipe. Set the fallback environment variable only if an operator explicitly wants pre-analysis fallback. Engine failure during inference never swaps engines mid-session. The competition demo explicitly requests MediaPipe.
 
 Workout snapshots include actual engine and device and a fingerprint of measurement settings, including model export, size, configured confidence gates, exercise and scoring rules, and recorded resize/sample settings. Trends and The Eye comparisons use matching exercise, capture source, engine, device, settings and scoring version. Older records remain readable. They lack this fingerprint, and cannot be compared with newly identified configurations. YOLO tracks eligibility separately from MediaPipe visibility and leaves mean visibility, heel movement and bilateral symmetry unavailable. YOLO uses a separate provisional 0.65 minimum score for reliable presentation. The squat Ghost Trainer reference requires heel and toe orientation and is unavailable with YOLO. The measured squat skeleton and reliable side-view angles remain available. All angle and posture measurements remain side-view 2D estimates.
 
@@ -113,7 +113,7 @@ python3.12 -m venv .venv-yolo
 .venv-yolo/bin/python -m pip install -r requirements-yolo.txt
 .venv-yolo/bin/python -m pip check
 mkdir -p weights
-curl -fL https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt -o weights/yolo26n-pose.pt
+test -f weights/yolo26n-pose.pt || curl -fL https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt -o weights/yolo26n-pose.pt
 printf '%s  %s\n' eb3bb8268828aeaf515cec23a4bfafd793944a86fe9af94ba7823609c14522a9 weights/yolo26n-pose.pt | shasum -a 256 -c
 .venv-yolo/bin/python -c 'import torch; print(torch.__version__, torch.backends.mps.is_built(), torch.backends.mps.is_available())'
 ```

@@ -243,6 +243,14 @@ def _feature_row(angles, analysis, frame_number):
 # 3. OPENING THE VIDEO AND WRITING THE CSV
 # ===========================================================================
 
+def display_rotation(capture):
+    """OpenCV exposes clockwise display rotation, which can differ in sign from ffprobe."""
+    if not hasattr(cv2, "CAP_PROP_ORIENTATION_META") or not hasattr(capture, "set"):
+        return 0
+    value = capture.get(cv2.CAP_PROP_ORIENTATION_META)
+    return int(value) % 360 if value in (-270, -180, -90, 90, 180, 270) else 0
+
+
 def open_video(video_path):
     """Open the video with OpenCV, or raise VideoAnalysisError."""
     capture = cv2.VideoCapture(os.fspath(video_path))
@@ -252,7 +260,17 @@ def open_video(video_path):
             f"OpenCV could not open {video_path} as a video. The file may be "
             "damaged, not a video, or in a format your OpenCV cannot read. "
             "Try an .mp4 file.")
-    return capture
+    # Let the decoder own rotation, including on builds where AUTO defaults to off.
+    # Never infer orientation from portrait dimensions or rotate the pixels twice.
+    try:
+        if display_rotation(capture) and not capture.get(cv2.CAP_PROP_ORIENTATION_AUTO):
+            capture.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+            if not capture.get(cv2.CAP_PROP_ORIENTATION_AUTO):
+                raise VideoAnalysisError("Video rotation unsupported. Export an upright MP4 and retry.")
+        return capture
+    except Exception:
+        capture.release()
+        raise
 
 
 def get_total_frames(capture):
@@ -367,6 +385,8 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
     decoded = 0
     continuity_key = None
     origin_pts = last_time = None
+    first_ready = None
+    early_bottom = False
     decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
         total_frames = get_total_frames(capture)
@@ -386,8 +406,12 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
             if completed is not None:
                 config = options.pose_config or selected_pose_config()
                 detector = create_pose_engine(create_person1_detector, config)
-                tracker = WorkoutAnalysis(options.exercise, detector.name, detector.device, measurement_config(
-                    detector, ("recorded-v1", options.max_edge, options.target_fps)))
+                rotation = display_rotation(capture)
+                profile = ("recorded-v1", options.max_edge, options.target_fps)
+                if rotation:
+                    profile += ("display-rotation", rotation)
+                tracker = WorkoutAnalysis(options.exercise, detector.name, detector.device,
+                                          measurement_config(detector, profile))
                 counter = tracker.counter
             else:
                 detector = create_person1_detector(
@@ -445,6 +469,11 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                     angles, form, posture, readiness, segment = tracker.update(
                         landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time,
                         presentation_landmarks=pose.exercise_landmarks(presentation=True))
+                    if first_ready is None:
+                        if readiness == "ready":
+                            first_ready = timestamp
+                        elif posture in ("valid", "valid_with_observations") and form["movement_phase"] == "BOTTOM":
+                            early_bottom = True
                     # Private, local evaluation only. No HTTP option or persisted application trace.
                     if diagnostic is not None:
                         diagnostic(pose, trusted_time, tracker, angles, form, posture, readiness, segment)
@@ -481,8 +510,17 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
             "resize=%.3fs inference_and_features=%.3fs total=%.3fs",
             decoded, len(rows), init_seconds, decode_seconds, resize_seconds,
             analysis_seconds, monotonic() - started)
-    return (VideoSummary(len(rows), frames_with_person, None, counter.count),
-            rows, tracker.snapshot() if tracker else None)
+    telemetry = tracker.snapshot() if tracker else None
+    if telemetry is not None:
+        if rotation:
+            telemetry["display_rotation_degrees"] = rotation
+        if first_ready is None:
+            telemetry["start_notice"] = "No stable starting position was recognized."
+        elif early_bottom:
+            telemetry["start_notice"] = (
+                f"A low position appeared before the first stable start at {first_ready:.2f} s. "
+                "Counting began at that start.")
+    return VideoSummary(len(rows), frames_with_person, None, counter.count), rows, telemetry
 
 
 def _resize_frame(frame, max_edge):

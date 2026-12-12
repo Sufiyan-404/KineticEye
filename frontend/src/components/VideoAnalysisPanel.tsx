@@ -1,3 +1,4 @@
+import { depthOutcome } from "../lib/measurementQuality";
 import { CoachingPanel } from "./CoachingPanel";
 import { useEffect, useRef, useState } from "react";
 import { analyzeVideo, type AnalysisResult, type PoseEngineId, type Exercise } from "../lib/analysisApi";
@@ -18,14 +19,8 @@ function hasRuleWarning(message: string): boolean {
     !/no persistent deviation detected/i.test(message);
 }
 
-// A departure from an unvalidated shoulder/hip range is an observation,
-// not proof of incorrect form. Reserve the red state for explicit depth misses.
-function isDepthFailure(message: string): boolean {
-  return /depth target not reached|did not meet.*depth|did not meet.*90|target not reached/i.test(message);
-}
-
 function repWarnings(rep: Rep): string[] {
-  return [rep.depth_status].filter(isDepthFailure);
+  return depthOutcome(rep.depth_status, rep.minimum_elbow_angle) === "missed" ? [rep.depth_status] : [];
 }
 
 function repCalibrationObservations(rep: Rep): string[] {
@@ -95,6 +90,8 @@ function ResultFeedback({ feedback }: { feedback: FormFeedback }) {
         .review-feedback .review-rep-card summary:focus-visible { outline: 2px solid #47e8b5; outline-offset: 2px; border-radius: 12px; }
         .review-feedback .review-rep-card .review-rep-title { font-weight: 700; color: #f1f7f6; }
         .review-feedback .review-rep-card .review-rep-indicator { color: #48e7bb; font-size: .83rem; font-weight: 600; }
+        .review-feedback .review-reps.review-reps-compact .review-rep-card.is-neutral { border-color: #62756e; background: #172422; }
+        .review-feedback .review-rep-card.is-neutral .review-rep-indicator { color: #c5d6d0; }
         .review-feedback .review-rep-card.is-warning .review-rep-indicator { color: #ff969d; }
         .review-feedback .review-rep-card .review-rep-angle { font-size: .86rem; color: #a2b2b1; }
         .review-feedback .review-rep-card .review-calibration-flag { font-size: .78rem; color: #e7c58c; }
@@ -106,24 +103,24 @@ function ResultFeedback({ feedback }: { feedback: FormFeedback }) {
 
       <h2>Exercise-form observations</h2>
       {positiveSummary.map((message, index) => (
-        <div key={index} className="review-positive-box"><p>✓ {message}</p></div>
+        <div key={index} className="review-notice"><p>{message}</p></div>
       ))}
 
       {reps.length > 0 && (
         <>
           <h3>Repetitions 1–{reps.length}</h3>
-          <p className="review-rep-helper">Select a repetition for its measurements. Red means a configured depth criterion was missed; amber notes unvalidated angle-range observations. Green means the depth criterion was met, not that form was proven perfect.</p>
+          <p className="review-rep-helper">Each count needs a supported start, descent and return. Depth is a separate rule applied before rounding. Amber observations use provisional angle ranges. A depth pass alone cannot establish good form.</p>
           <div className="review-reps review-reps-compact">
             {reps.map((rep) => {
-              const warnings = repWarnings(rep);
+              const depth = depthOutcome(rep.depth_status, rep.minimum_elbow_angle);
               const calibrationNotes = repCalibrationObservations(rep);
               return (
-                <details key={rep.repetition_number} className={`review-rep-card${warnings.length ? " is-warning" : ""}`}>
+                <details key={rep.repetition_number} className={`review-rep-card${depth === "missed" ? " is-warning" : depth === "unknown" ? " is-neutral" : ""}`}>
                   <summary>
                     <span className="review-rep-title">Rep {rep.repetition_number}</span>
-                    <span className="review-rep-indicator">{warnings.length ? "⚠ Depth criterion missed" : "✓ Depth criterion met"}</span>
+                    <span className="review-rep-indicator">{depth === "unknown" ? "Depth unavailable" : depth === "missed" ? "⚠ Depth criterion missed" : "✓ Depth criterion met"}</span>
                     {calibrationNotes.length > 0 && <span className="review-calibration-flag">◇ Angle range for calibration</span>}
-                    <span className="review-rep-angle">Min elbow: {rep.minimum_elbow_angle === null ? "Unavailable" : `${rep.minimum_elbow_angle.toFixed(1)}°`}</span>
+                    <span className="review-rep-angle">Min elbow: {rep.minimum_elbow_angle == null ? "Unavailable" : `${rep.minimum_elbow_angle.toFixed(2)}°`}</span>
                   </summary>
                   <div className="review-rep-details">
                     <p>Frames {rep.start_frame}–{rep.end_frame}</p>
@@ -182,6 +179,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
   const details = exerciseDetails[exercise];
   const [engine, setEngine] = useState<PoseEngineId>("mediapipe");
   const [file, setFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -231,7 +229,11 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
 
   const choose = (f?: File) => {
     setResult(null); setError(""); setUnsaved(""); saving.clear();
-    if (!f) { setFile(null); return; }
+    if (!f) {
+      if (fileInput.current) fileInput.current.value = "";
+      setFile(null);
+      return;
+    }
     if (!f.name.toLowerCase().endsWith(".mp4")) { setError("Please select an MP4 recording."); setFile(null); return; }
     if (f.size > 100 * 1024 * 1024) { setError("The video must be no more than 100 MB."); setFile(null); return; }
     setFile(f);
@@ -258,11 +260,11 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
       <PoseEngineSelector value={engine} onChange={setEngine} disabled={loading} />
       <div className="review-form-guide">
         <div className="review-form-image"><img src={details.image} alt={`${details.name} reference`} loading="lazy" /><span>{details.name} · side-view reference</span></div>
-        <aside><strong>For clearer video analysis</strong><p>Record from the side with the complete body in frame. Keep the camera steady and your joints visible throughout the movement.</p><p>This image illustrates positioning; the analysis uses your uploaded recording, not the reference photo.</p></aside>
+        <aside><strong>For clearer video analysis</strong><p>Start recording before the first descent. {details.ready} Keep your {details.joints} visible from the side.</p><p>Use controlled movements and complete the last return before stopping. An opening movement without a recognized start may be excluded.</p></aside>
       </div>
       <div className="review-upload">
         <label htmlFor="review-video" className="review-picker"><strong>{file ? file.name : `Choose ${details.name.toLowerCase()} recording`}</strong><small>MP4 · up to 100 MB · side view preferred</small></label>
-        <input id="review-video" type="file" accept=".mp4,video/mp4" disabled={loading} onChange={(e) => choose(e.target.files?.[0])} />
+        <input ref={fileInput} id="review-video" type="file" accept=".mp4,video/mp4" disabled={loading} onChange={(e) => choose(e.target.files?.[0])} />
         <button type="button" className="review-primary" disabled={!file || loading} onClick={upload}>{loading ? "Analyzing video…" : "Run real analysis →"}</button>
         {loading && <button type="button" className="review-back" onClick={() => abort.current?.abort()}>Cancel upload</button>}
       </div>
@@ -274,6 +276,9 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
         <div className="review-results" aria-live="polite">
           <h2>Workout analysis</h2>
           <p>{poseEngineLabel(result.form_feedback?.workout?.pose_engine, result.form_feedback?.workout?.pose_device)}</p>
+          {result.form_feedback?.workout?.start_notice && <p className="review-notice">{result.form_feedback.workout.start_notice}</p>}
+          {!!result.form_feedback?.workout?.display_rotation_degrees &&
+            <p>Video display rotation applied · {result.form_feedback.workout.display_rotation_degrees}°</p>}
           <div className="review-stats">
             <article><small>FRAMES ANALYZED</small><strong>{result.frames_processed}</strong></article>
             <article><small>PERSON DETECTED</small><strong>{result.frames_with_person}</strong></article>
