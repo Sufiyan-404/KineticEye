@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from eye_context import (ENTRIES, KB, SYSTEM_INSTRUCTIONS, SYSTEM_VERSION, CuePlan, EyeRequest,
                          comparison, observation_codes, query_scope, recurring_codes, retrieve)
 
-from eye_gemini import GEMINI_MODEL, GEMINI_MODELS, GeminiProvider
+from eye_gemini import GEMINI_MODEL, GeminiFailure, GeminiProvider, logger as gemini_logger
 
 router = APIRouter()
 MAX_BODY = 24_000
@@ -127,6 +127,8 @@ class EyeService:
             minute_requests = settings_number("KINETICEYE_AI_REQUESTS_PER_MINUTE", rpm_default, 0, rpm_max)
             minute_tokens = settings_number("KINETICEYE_AI_TOKENS_PER_MINUTE", tpm_max, 0, tpm_max)
         except ValueError:
+            if enabled and mode == "gemini":
+                gemini_logger.info("Gemini configuration result=invalid_application_limits")
             return cls()
         provider = None
         if enabled and daily_requests and daily_tokens and minute_requests and minute_tokens:
@@ -136,10 +138,17 @@ class EyeService:
                 if key and model == GROQ_MODEL:
                     provider = GroqProvider(key, model, timeout, output_tokens)
             elif mode == "gemini":
-                key = os.getenv("GEMINI_API_KEY", "").strip()
+                key = os.getenv("GEMINI_API_KEY", "")
                 free_tier = os.getenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "false").strip().lower()
-                if key and model in GEMINI_MODELS and free_tier == "true":
-                    provider = GeminiProvider(key, model, timeout, output_tokens)
+                if free_tier != "true":
+                    gemini_logger.info("Gemini configuration result=free_tier_unconfirmed")
+                else:
+                    try:
+                        provider = GeminiProvider(key, model, timeout, output_tokens)
+                    except GeminiFailure as error:
+                        gemini_logger.info("Gemini configuration result=%s", error.reason)
+        elif enabled and mode == "gemini":
+            gemini_logger.info("Gemini configuration result=application_budget_rejected")
         return cls(provider, timeout=timeout, daily_requests=daily_requests, daily_tokens=daily_tokens,
                    minute_requests=minute_requests, minute_tokens=minute_tokens)
 
@@ -150,10 +159,15 @@ class EyeService:
         while self.cache and next(iter(self.cache.values()))[0] <= now:
             self.cache.popitem(last=False)
         if digest in self.cache:
-            return self.cache[digest][1]
+            cached = self.cache[digest][1]
+            if cached[0] is None:
+                self.log_hosted_skip("cached_fallback")
+            return cached
         if now < self.quota_retry_after:
+            self.log_hosted_skip("upstream_cooldown")
             return None, "quota_exhausted"
         if self.busy:
+            self.log_hosted_skip("provider_busy")
             return None, "busy"
         day = int(time() // 86400)
         if self.day != day:
@@ -166,6 +180,7 @@ class EyeService:
         if (self.spent_requests >= self.daily_requests or self.spent_tokens + reserve > self.daily_tokens
                 or len(self.minute) >= self.minute_requests
                 or sum(cost for _, cost in self.minute) + reserve > self.minute_tokens):
+            self.log_hosted_skip("application_budget_rejected")
             return None, "quota_exhausted"
         self.minute.append((now, reserve))
         self.spent_requests += 1
@@ -174,14 +189,18 @@ class EyeService:
         status = "unavailable"
         result = None
         try:
-            async with asyncio.timeout(self.timeout):
-                raw = await self.provider.select(envelope, allowed)
+            if isinstance(self.provider, GeminiProvider):
+                raw = await self.provider.select(envelope, allowed, deadline=self.timeout)
+            else:
+                async with asyncio.timeout(self.timeout):
+                    raw = await self.provider.select(envelope, allowed)
             plan = CuePlan.model_validate(raw)
             if plan.first != plan.second and all(item in allowed for item in (plan.first, plan.second)):
                 result = (plan.first, plan.second)
                 status = "assisted"
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code == 429:
+        except (GeminiFailure, httpx.HTTPStatusError) as error:
+            status_code = error.http_status if isinstance(error, GeminiFailure) else error.response.status_code
+            if status_code == 429:
                 self.quota_retry_after = monotonic() + 60
                 status = "quota_exhausted"
         except Exception:
@@ -197,6 +216,10 @@ class EyeService:
     @property
     def provider_name(self):
         return getattr(self.provider, "name", None)
+
+    def log_hosted_skip(self, reason):
+        if self.provider_name == "gemini":
+            gemini_logger.info("Gemini request skipped result=%s", reason)
 
     async def coach(self, request: EyeRequest, hosted_allowed: bool):
         scope, query = query_scope(request)
@@ -242,6 +265,15 @@ class EyeService:
                 envelope["preferences"] = request.preferences.model_dump(exclude_none=True)
             if len(json.dumps(envelope, ensure_ascii=True).encode()) <= 8192:
                 plan, hosted_status = await self.plan(envelope, tuple(entry["id"] for entry in candidates))
+            else:
+                self.log_hosted_skip("envelope_too_large")
+        elif self.provider:
+            if not request.hostedConsent:
+                self.log_hosted_skip("consent_missing")
+            elif not provider_matches:
+                self.log_hosted_skip("consent_provider_mismatch")
+            else:
+                self.log_hosted_skip("origin_rejected")
         chosen = [ENTRIES[key] for key in plan] if plan else candidates[:2]
         result = render_coaching(request, context, exercise, query, chosen, delta, recurring, bool(plan))
         if self.provider:

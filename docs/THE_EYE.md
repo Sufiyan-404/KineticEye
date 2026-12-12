@@ -6,7 +6,9 @@ The curated knowledge base ranks four candidate cues using exercise, local quest
 
 ## Google model and project verification
 
-The preferred model is `gemini-3.5-flash-lite`. Google's Generate Content cookbook lists the exact ID, documents structured JSON output, and specifies `minimal` thinking for this model. The adapter uses `POST /v1beta/models/{model}:generateContent` with `x-goog-api-key`. The request and response contract was exercised with a local mock. Project entitlement and acceptance of the exact request remain pending the separately authorized one-call smoke. [Google Generate Content cookbook](https://github.com/google-gemini/cookbook/blob/6f2a1942ed3abebb33f8cb74824c38646af01575/quickstarts/Get_started_Generate_Content.ipynb) · [REST definition](https://github.com/googleapis/googleapis/blob/master/google/ai/generativelanguage/v1beta/generative_service.proto)
+The preferred model is `gemini-3.5-flash-lite`. The Windows metadata GET returned that model and listed `generateContent`. It verified the credential used for that GET. The application makes a separate `POST /v1beta/models/{model}:generateContent` with `x-goog-api-key`. It sends a text `systemInstruction`, one candidate, `maxOutputTokens`, and `thinkingConfig.thinkingLevel` using the SDK enum spelling `MINIMAL`. The cookbook documents minimal thinking for Flash-Lite and also uses lowercase examples. Casing alone has not been shown to cause the Windows failure. The REST schema supports `responseMimeType: application/json` with `responseJsonSchema` using string enums, required properties and `additionalProperties: false`. The prompt and the schema both require exactly two distinct supplied IDs. [Google Generate Content cookbook](https://github.com/google-gemini/cookbook/blob/6f2a1942ed3abebb33f8cb74824c38646af01575/quickstarts/Get_started_Generate_Content.ipynb) · [REST definition](https://github.com/googleapis/googleapis/blob/b958589b4265234f5052c120077ca729f9e372e7/google/ai/generativelanguage/v1beta/generative_service.proto) · [SDK enum and response types](https://github.com/googleapis/python-genai/blob/ea7aaf659be334c2754b8faecf1836690e8cadfc/google/genai/types.py)
+
+Google documents `thought`, `thoughtSignature` and `partMetadata` alongside text on response parts. The previous adapter required exactly one part with only a `text` field. A valid signed response could therefore trigger fallback. The adapter now joins visible text parts, ignores thought content and documented metadata, and rejects tool or media parts. It still requires a single candidate with finish reason `STOP`, valid cue JSON, exactly the two required fields, and distinct allowlisted IDs. The signed-response defect is reproduced in tests. The exact Windows generation failure remains undetermined until a sanitized hosted attempt supplies evidence. [REST content parts](https://github.com/googleapis/googleapis/blob/b958589b4265234f5052c120077ca729f9e372e7/google/ai/generativelanguage/v1beta/content.proto) · [SDK response text handling](https://github.com/googleapis/python-genai/blob/ea7aaf659be334c2754b8faecf1836690e8cadfc/google/genai/types.py)
 
 Google's public Gemini pages returned HTTP 403 from Cloud. In [Google AI Studio](https://aistudio.google.com/), select a project without paid billing. Check the exact model ID, current regional free-tier eligibility and the project's active model quotas before generating an API key. Set the confirmation flag only after that check. Zero-budget use depends on the project's billing configuration and model eligibility. The flag records operator confirmation and does not inspect the Google account. If the preferred model is unavailable on the free project, leave Gemini off or independently verify the alternative before selecting it. There is no automatic model or paid-provider fallback. [Models](https://ai.google.dev/gemini-api/docs/models) · [Pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
 
@@ -18,12 +20,14 @@ Consent is unchecked by default, scoped to the current profile and provider and 
 
 ## Local activation after separate smoke-test authorization
 
-Use the corresponding block from the **KineticEye checkout root** with the existing Python environment active. If `python` is not the repository's Python interpreter, substitute the existing environment's executable. Start the frontend in a separate terminal using the [Windows or macOS frontend startup commands](PHYSICAL_ACCEPTANCE.md#start-chrome-acceptance). Create the key in AI Studio for the verified free-only project and enter it only at the masked backend prompt.
+Use the corresponding block from the **KineticEye checkout root**. Start the frontend in a separate terminal using the existing startup commands. Obtain the key in AI Studio for the verified free-only project. On Windows, copy only the key immediately before running the block. The block checks for whitespace or control characters, clears the clipboard after loading, and removes the environment binding when the backend exits. [Frontend startup](PHYSICAL_ACCEPTANCE.md#start-chrome-acceptance)
 
 **Windows PowerShell**
 
 ```powershell
-Push-Location person2/src
+Set-Location 'D:\Desktop\KineticEye-Competition'
+$python = 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe'
+# Use the isolated stable interpreter instead if you selected it during acceptance setup.
 try {
   $env:KINETICEYE_AI_ENABLED = 'true'
   $env:KINETICEYE_EYE_PROVIDER = 'gemini'
@@ -31,16 +35,19 @@ try {
   $env:KINETICEYE_GEMINI_FREE_TIER_CONFIRMED = 'true'
   $env:KINETICEYE_AI_DAILY_REQUESTS = '1' # One hosted attempt for this smoke process.
   $env:KINETICEYE_COACH_PROVIDER = 'off'
+  $env:KINETICEYE_POSE_ENGINE = 'mediapipe'
   $env:KINETICEYE_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'
-  $geminiKey = Read-Host 'Gemini API key' -AsSecureString
-  $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $geminiKey).Password
-  python -m uvicorn api_server:app --host 127.0.0.1 --port 8000 --ws-max-size 2097152 --ws-max-queue 4
+  $geminiKey = Get-Clipboard -Raw -ErrorAction Stop
+  if (!$geminiKey -or $geminiKey -cmatch '[^\x21-\x7E]') { throw 'Copy only the key from AI Studio and retry.' }
+  $env:GEMINI_API_KEY = $geminiKey
+  Set-Clipboard -Value ' ' -ErrorAction Stop
+  Remove-Variable geminiKey
+  & $python -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000 --workers 1 --ws-max-size 2097152 --ws-max-queue 4
 } finally {
   Remove-Item Env:GEMINI_API_KEY, Env:KINETICEYE_AI_ENABLED, Env:KINETICEYE_EYE_PROVIDER,
     Env:KINETICEYE_GEMINI_MODEL, Env:KINETICEYE_GEMINI_FREE_TIER_CONFIRMED,
     Env:KINETICEYE_AI_DAILY_REQUESTS -ErrorAction SilentlyContinue
   Remove-Variable geminiKey -ErrorAction SilentlyContinue
-  Pop-Location
 }
 ```
 
@@ -80,13 +87,61 @@ Provider attempts reserve the input byte estimate plus overhead and the output c
 
 For any separately approved Render configuration, use backend secret variables and the documented origin allowlist. Keep the provider off for the current public service. Resolve the [release risks](RELEASE_CANDIDATE.md) and review access controls, service-level quotas and restart behavior before considering hosted activation.
 
+## Standalone Windows diagnostic
+
+Run this first after the reviewed diagnostic files are in your Windows checkout. Verify the key belongs to the Free-tier project and paid billing is off. The script makes one fictional request using the same production adapter, model, output schema, and eight-second deadline. It requires no running backend or frontend, sends no workout or personal data, and makes no automatic retry. Use a fresh interactive PowerShell terminal and type the key at the hidden Python prompt.
+
+```powershell
+Set-Location 'D:\Desktop\KineticEye-Competition'
+$python = 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe'
+Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
+& $python tools/gemini_diagnostic.py --confirm-free-tier
+```
+
+If your terminal introduces control characters when pasting into a hidden prompt, copy just the key from AI Studio and use the following block instead. Use one invocation per diagnostic attempt.
+
+```powershell
+Set-Location 'D:\Desktop\KineticEye-Competition'
+$python = 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe'
+try {
+  $geminiKey = Get-Clipboard -Raw -ErrorAction Stop
+  if (!$geminiKey -or $geminiKey -cmatch '[^\x21-\x7E]') { throw 'Copy only the key from AI Studio and retry.' }
+  $env:GEMINI_API_KEY = $geminiKey
+  Set-Clipboard -Value ' ' -ErrorAction Stop
+  Remove-Variable geminiKey
+  & $python tools/gemini_diagnostic.py --confirm-free-tier
+} finally {
+  Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
+  Remove-Variable geminiKey -ErrorAction SilentlyContinue
+}
+```
+
+The script and Uvicorn terminal use the same sanitized result. An outbound attempt records duration, HTTP status when known, the allowlisted model and finish labels, and counts of text, thought and signature parts. Configuration and request gates emit result codes without upstream fields. The logs omit keys, request headers, URLs, payloads, provider content and exception messages.
+
+| Result | Meaning and next check |
+| --- | --- |
+| `assisted` with HTTP 200 | The adapter validated two distinct allowlisted cues. Proceed to a separate browser smoke with the same interpreter and key-loading method. |
+| `invalid_credential_configuration`, `free_tier_unconfirmed`, `invalid_application_limits`, `unsupported_model` | Local startup rejected the settings before sending anything. Check the key handling, confirmation flag, model ID or configured ceilings as indicated. |
+| `authentication_rejected` with 401 or typed 400 | Google rejected authentication. Confirm which key the diagnostic or backend process received. |
+| `bad_request` with 400 | Google rejected the request. The sanitized log cannot identify the exact field from that status alone. Share the result code and status only. |
+| `permission_rejected` with 403, or `model_or_endpoint_not_found` with 404 | Check key restrictions, project access, region, exact model and endpoint. A 404 alone cannot distinguish availability from a route mismatch. |
+| `upstream_rate_limited` with 429, or `upstream_server_error` with 5xx | Check free quota or provider availability. Dashboard data may lag. The app falls back. It reserves the budget for the attempt and cools down after 429. |
+| `dns_error`, `connection_error`, `tls_error`, `timeout`, `cancelled` | Check DNS, routing, certificate trust, the total deadline or browser disconnect as indicated. When no HTTP headers arrived, the status is `-`. A read timeout after the headers can show HTTP 200. |
+| `invalid_response_json`, `invalid_response_encoding`, `unexpected_candidate_structure`, `response_too_large` | The HTTP response failed transport decoding or the expected response envelope. The log shows status and safe shape counts where known. |
+| `unexpected_finish_reason`, `invalid_cue_json`, `structured_output_invalid`, `invalid_cue_selection` | The model did not finish normally or its output failed JSON, shape, distinctness or cue allowlist checks. `MAX_TOKENS` indicates truncation. |
+| `origin_rejected`, `consent_missing`, `consent_provider_mismatch`, `envelope_too_large` | The browser request did not pass the hosted gates. Confirm the exact local frontend URL and current consent. No hosted call was sent. |
+| `application_budget_rejected`, `provider_busy`, `upstream_cooldown`, `cached_fallback` | The app skipped an outbound attempt due to a local guard or reused a recent fallback. Find the earlier outbound attempt before diagnosing a fresh Google failure. |
+| `unexpected_provider_error` or `unexpected_http_status` | Capture the sanitized result and HTTP status if present. The fallback still serves local guidance. |
+
+`/eye/status` checks only local configuration. The browser sends consent and the selected workout context to `/eye/coach`, which validates it, checks the origin, and sends only bounded categories and curated cues to Gemini. A provider failure can therefore still yield local HTTP 200 and a rule-based report. A successful TCP port test does not cover TLS or an authenticated POST. PowerShell metadata tests and Python can also use different proxies or certificate roots. HTTPX retains TLS verification and `trust_env=False`, so it bypasses environment proxy and certificate overrides and uses its default trust bundle. The backend applies its existing eight-second default total deadline alongside HTTPX phase timeouts, reads the response in bounded chunks, and cancels the request on browser disconnect. No timeout or proxy settings were changed. [HTTPX timeouts](https://www.python-httpx.org/advanced/timeouts/) · [HTTPX environment variables](https://www.python-httpx.org/environment_variables/) · [HTTPX TLS verification](https://www.python-httpx.org/advanced/ssl/)
+
 ## Acceptance
 
 Run `python -m pytest person2/src/test_the_eye.py person2/src/test_eye_gemini.py` from the checkout root. The mocked coverage verifies provider selection, consent, minimization, structured responses, failure fallback and cancellation. After separate authorization, start the single-attempt backend above. On Windows verify local status with `Invoke-RestMethod http://127.0.0.1:8000/eye/status`. On macOS use `curl -fsS http://127.0.0.1:8000/eye/status`. This local check consumes no hosted quota. It should return `hostedAvailable: true` and `provider: gemini`.
 
 1. In the browser, continue as Guest without personal history or preferences. Upload a short, locally generated blank MP4 in **Analyze video**, using MediaPipe and Push-up. Expect zero repetitions and no form score. A working synthetic clip can be created with `ffmpeg -f lavfi -i color=c=black:s=640x360:r=15 -t 2 -c:v libx264 -pix_fmt yuv420p kinetic-smoke.mp4`.
 2. Open **The Eye**, select that recorded workout, leave the Google Gemini consent unchecked, and click **Generate report**. Record the displayed repetition count, duration, scoring availability and rule-based label.
-3. Check **Allow Google Gemini to select guidance on my next coaching actions**. Click **Generate report** once. Expect the Google Gemini assisted label, vetted cited cues and the same measured facts. The configured exact model and endpoint were previously asserted by the mock. Review the model attribution and one request in AI Studio's project usage when available. If the app returns a fallback, capture the visible status and stop the hosted portion. The adapter validates a two-cue JSON object before accepting the assisted label.
+3. Check **Allow Google Gemini to select guidance on my next coaching actions**. Click **Generate report** once. Expect **Gemini-assisted coaching**, vetted cited cues and the same measured facts. For the reported fixture the expected measurements are zero reps and 1.933 seconds. The backend should record `result=assisted` and HTTP 200. If the app falls back, capture the sanitized result line and stop the hosted portion. Check AI Studio model usage when it becomes available.
 4. Uncheck consent and generate the report again. Expect rule-based guidance with the same measurements. Stop the backend. Never repeat the hosted step automatically or restart the smoke process to bypass its cap.
 
 No live provider request was made during implementation.
