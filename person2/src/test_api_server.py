@@ -201,11 +201,15 @@ def call_endpoint(upload: FakeUpload, pipeline: FakePipeline,
                   settings: ApiSettings = SETTINGS):
     """Call the endpoint function directly (no HTTP)."""
     return run(api_server.analyze_video(
+        request=types.SimpleNamespace(app=api_server.create_app(settings), headers={}),
         file=upload, settings=settings, pipeline_loader=pipeline.loader))
 
 
 def expect_api_error(function, *args, **kwargs) -> ApiError:
     """Run function(...) (a coroutine function is awaited); return the ApiError."""
+    if function is api_server.analyze_video:
+        kwargs["request"] = types.SimpleNamespace(
+            app=api_server.create_app(kwargs.get("settings", SETTINGS)), headers={})
     try:
         result = function(*args, **kwargs)
         if asyncio.iscoroutine(result):
@@ -416,7 +420,8 @@ def test_the_response_contains_required_fields_and_optional_feedback():
         "repetitions",
     }
 
-    assert set(data) == required_fields | {"form_feedback"}
+    assert set(data) == required_fields | {"form_feedback", "coaching_token", "hosted_coaching_enabled"}
+    assert data["coaching_token"] is None and data["hosted_coaching_enabled"] is None
     assert data["form_feedback"] is None
 
 
@@ -611,6 +616,7 @@ def test_the_blocking_pipeline_runs_in_a_worker_thread():
     async def scenario():
         loop_thread = threading.get_ident()
         await api_server.analyze_video(
+            request=types.SimpleNamespace(app=api_server.create_app(SETTINGS), headers={}),
             file=FakeUpload(), settings=SETTINGS,
             pipeline_loader=pipeline.loader)
         return loop_thread
@@ -856,10 +862,14 @@ def test_http_the_allowed_origins_follow_the_settings():
 
 # ---- The /docs page --------------------------------------------------------
 
-def test_http_the_api_description_lists_both_endpoints():
+def test_http_the_api_description_lists_the_public_endpoints():
     client, _ = make_client()
     description = client.get("/openapi.json").json()
-    assert set(description["paths"]) == {"/health", "/analyze-video"}
+    assert set(description["paths"]) == {
+        "/health", "/analyze-video", "/analysis-progress/{analysis_id}", "/coaching", "/eye/status", "/eye/coach",
+    }
+    assert "get" in description["paths"]["/eye/status"]
+    assert "post" in description["paths"]["/eye/coach"]
     upload_body = description["paths"]["/analyze-video"]["post"]["requestBody"]
     assert "multipart/form-data" in upload_body["content"]
     assert client.get("/docs").status_code == 200

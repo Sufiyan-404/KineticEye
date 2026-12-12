@@ -1,5 +1,15 @@
+import { DemoPanel } from "./components/DemoPanel";
+import { EyePanel } from "./components/EyePanel";
+import { DashboardHistory, WorkoutPerformance } from "./components/WorkoutHistory";
+import { useWorkoutHistory } from "./components/useWorkoutHistory";
+import { blankProfile, dashboardFocus, isLocalProfileId, type LocalProfile } from "./lib/localProfile";
+import { profileRepository } from "./lib/workoutRepository";
+import { Profiles, ProfileEditor, ProfilePrivacy } from "./components/LocalProfiles";
+import type { Exercise } from "./lib/analysisApi";
 import { VideoAnalysisPanel } from "./components/VideoAnalysisPanel";
 import { LiveWorkoutPanel } from "./components/LiveWorkoutPanel";
+import { ExerciseSelector, exerciseDetails } from "./components/ExerciseSelector";
+import { initialPreparationCamera, PreparationCamera, type PreparationCameraState } from "./lib/preparationCamera";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DEMO_TOP_ANGLE,
@@ -35,18 +45,16 @@ import {
 type Screen =
   | "landing"
   | "auth"
-  | "profile"
   | "onboarding"
   | "dashboard"
   | "analytics"
   | "library"
   | "prepare"
-  | "workout"
-  | "summary"
   | "eye"
   | "settings"
   | "recorded"
-  | "live";
+  | "live"
+  | "demo";
 
 type IconName =
   | "arrow"
@@ -99,6 +107,11 @@ function Mark({ small = false }: { small?: boolean }) {
   );
 }
 
+function prefersReducedMotion() {
+  return document.documentElement.classList.contains("profile-reduced-motion")
+    || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function KineticCursor() {
   const dotRef = useRef<HTMLSpanElement>(null);
   const ringRef = useRef<HTMLSpanElement>(null);
@@ -106,7 +119,7 @@ function KineticCursor() {
   useEffect(() => {
     const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (!finePointer.matches || reducedMotion.matches) return;
+    if (!finePointer.matches || reducedMotion.matches || prefersReducedMotion()) return;
 
     let pointerX = window.innerWidth / 2;
     let pointerY = window.innerHeight / 2;
@@ -198,7 +211,7 @@ function CinematicText({
 
   useEffect(() => {
     if (!started) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (prefersReducedMotion()) {
       setCount(text.length);
       return;
     }
@@ -286,7 +299,7 @@ function HeroEye({ onStart, activating }: { onStart: () => void; activating: boo
     const context = canvas?.getContext("2d");
     if (!canvas || !anchor || !stage || !context) return;
     const control = controlRef.current;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     const light = window.matchMedia("(max-width: 720px)").matches || (navigator.hardwareConcurrency || 8) <= 4;
     const rows = light ? 15 : 19;
     const columns = light ? 27 : 39;
@@ -1233,8 +1246,8 @@ function PracticeSection({ navigate }: { navigate: (screen: Screen) => void }) {
         <div className="eye-copy reveal">
           <p className="section-index">06 — INTELLIGENCE, WITH CONTEXT</p>
           <CinematicText as="h2" text="Meet The Eye." />
-          <p>A calm interpretation layer planned to help explain movement patterns and session trends. It clearly separates measured records from future AI-assisted guidance.</p>
-          <div className="preview-pill"><Icon name="spark" /><span><b>Planned capability</b> No AI analysis is generated in this prototype.</span></div>
+          <p>Ask for technique guidance or review your measured workouts and comparable sessions.</p>
+          <div className="preview-pill"><Icon name="spark" /><span><b>Rule-based coaching</b> Uses exercise guidance and available workout measurements.</span></div>
           <Button variant="secondary" onClick={() => navigate("eye")}>Explore The Eye</Button>
         </div>
       </div>
@@ -1245,7 +1258,7 @@ function PracticeSection({ navigate }: { navigate: (screen: Screen) => void }) {
         </div>
         <div className="exercise-strip">
           <article className="exercise-photo reveal"><img src={PHOTO} alt="Athlete demonstrating a push-up" /><span className="status-supported">Tracking supported</span><div><p>UPPER BODY · FOUNDATIONAL</p><h3>Push-up</h3></div></article>
-          <article className="exercise-outline squat reveal"><span className="status-planned">Planned</span><div><p>LOWER BODY · FOUNDATIONAL</p><h3>Bodyweight squat</h3></div></article>
+          <article className="exercise-outline squat reveal"><span className="status-supported">Tracking supported</span><div><p>LOWER BODY · FOUNDATIONAL</p><h3>Bodyweight squat</h3></div></article>
           <article className="exercise-outline lunge reveal"><span className="status-planned">Planned</span><div><p>LOWER BODY · BALANCE</p><h3>Reverse lunge</h3></div></article>
         </div>
       </div>
@@ -1348,7 +1361,7 @@ function useLandingReveals(rootRef: React.RefObject<HTMLElement | null>) {
     const root = rootRef.current;
     if (!root) return;
     const elements = Array.from(root.querySelectorAll<HTMLElement>(".reveal"));
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) {
+    if (prefersReducedMotion() || !("IntersectionObserver" in window)) {
       elements.forEach((element) => element.classList.add("is-revealed"));
       return;
     }
@@ -1413,7 +1426,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
   const [activating, setActivating] = useState(false);
   const [chapter, setChapter] = useState<ChapterId>("awaken");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [staticMode, setStaticMode] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [staticMode, setStaticMode] = useState(() => prefersReducedMotion());
   const updateRef = useRef<((tops: SceneTops) => void) | null>(null);
   const progressRef = useRef<HTMLElement>(null);
 
@@ -1433,7 +1446,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setStaticMode(query.matches);
+    const onChange = () => setStaticMode(prefersReducedMotion());
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, []);
@@ -1450,7 +1463,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
     if (activating) return;
     setActivating(true);
     setMenuOpen(false);
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = prefersReducedMotion();
     const fromHero = window.scrollY < window.innerHeight * .3;
     window.setTimeout(() => navigate("auth"), reducedMotion ? 120 : fromHero ? 1080 : 720);
   };
@@ -1465,10 +1478,11 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
             <button key={item.id} className={chapter === item.id ? "is-active" : ""} aria-current={chapter === item.id ? "step" : undefined} onClick={() => goChapter(item.id)}>{item.label}</button>
           ))}
           <button onClick={() => navigate("library")}>Exercises</button>
+          <button onClick={() => navigate("demo")}>Competition demo</button>
         </nav>
         <div className="header-status">
           <span className="chapter-readout" aria-live="polite"><b>{String(activeIndex + 1).padStart(2, "0")}</b> / {CHAPTERS[activeIndex]?.label}</span>
-          <span className="nav-status"><i /> SYSTEM ONLINE</span>
+          <span className="nav-status"><i /> MOVEMENT ANALYSIS</span>
           <button className="menu-toggle" aria-expanded={menuOpen} aria-controls="chapter-menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? "Close" : "Menu"}</button>
         </div>
         <i ref={progressRef} className="header-progress" aria-hidden="true" />
@@ -1479,6 +1493,7 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
             <button key={item.id} className={chapter === item.id ? "is-active" : ""} onClick={() => goChapter(item.id)}><span>{String(i + 1).padStart(2, "0")}</span>{item.label}</button>
           ))}
           <button onClick={() => navigate("library")}><span>—</span>Exercise library</button>
+          <button onClick={() => navigate("demo")}><span>—</span>Competition demo</button>
           <Button onClick={startJourney} icon="arrow">Start your journey</Button>
         </nav>
       )}
@@ -1496,108 +1511,48 @@ function Landing({ navigate }: { navigate: (screen: Screen) => void }) {
       <InterfaceSceneMemo navigate={navigate} />
       <PracticeSectionMemo navigate={navigate} />
       <FinalScene onStart={startJourney} navigate={navigate} activating={activating} />
-      <footer><Logo onClick={() => navigate("landing")} /><p>Sports video analytics & action counting.</p><div><button>Privacy</button><button>Support</button><button>Accessibility</button></div><span>© 2025 KineticEye</span></footer>
+      <footer><Logo onClick={() => navigate("landing")} /><p>Sports video analytics & action counting.</p><div><button onClick={() => navigate("settings")}>Privacy and accessibility</button></div><span>© 2025 KineticEye</span></footer>
     </main>
   );
 }
 
 
-function Auth({ navigate }: { navigate: (screen: Screen) => void }) {
-  const [create, setCreate] = useState(true);
-  return <main className="auth-page portal-arrival"><div className="auth-brand"><Logo onClick={() => navigate("landing")} /><div><Mark /><p>Precision begins<br />with a single frame.</p></div><small>Camera access is only requested when you begin a workout.</small></div><section className="auth-panel"><button className="close" onClick={() => navigate("landing")} aria-label="Close">×</button><p className="section-index">{create ? "CREATE YOUR PROFILE" : "WELCOME BACK"}</p><CinematicText as="h2" text={create ? "Begin your journey." : "Continue your practice."} /><p>{create ? "A few details now will help shape your training experience." : "Sign in to view your sessions and continue training."}</p><form onSubmit={(e) => { e.preventDefault(); navigate(create ? "profile" : "dashboard"); }}><label>Email address<input required type="email" placeholder="you@example.com" /></label><label>Password<input required type="password" minLength={8} placeholder="8+ characters" /></label>{create && <label className="check-field"><input type="checkbox" required /><span>I agree to the Terms and Privacy Policy.</span></label>}<Button type="submit" icon="arrow">{create ? "Create account" : "Sign in"}</Button></form><p className="prototype-note">Prototype flow — no account or profile data is sent to a backend.</p><p className="auth-switch">{create ? "Already have an account?" : "New to KineticEye?"} <button onClick={() => setCreate(!create)}>{create ? "Sign in" : "Create account"}</button></p></section></main>;
+const navItems: [Screen, IconName, string][] = [["dashboard", "home", "Overview"], ["recorded", "chart", "Analyze video"], ["live", "play", "Live workout"], ["analytics", "chart", "My performance"], ["library", "grid", "Exercises"], ["eye", "eye", "The Eye"], ["demo", "play", "Competition demo"]];
+
+function AppShell({ screen, navigate, children, profileName }: {
+  screen: Screen; navigate: (s: Screen) => void; children: React.ReactNode; profileName: string;
+}) {
+  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav aria-label="Workspace navigation">{navItems.map(([id, icon, label]) => <button key={id} aria-label={label} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button aria-label="Settings" className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>{profileName.slice(0, 2).toUpperCase()}</span><div><b>{profileName}</b><small>Local workout history</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("demo")}>Demo</button><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.filter(([id]) => id !== "demo").map(([id, icon, label]) => <button key={id} aria-label={label} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
 }
 
-type HeightUnit = "cm" | "m" | "ft";
-type WeightUnit = "kg" | "lb" | "st";
-
-function ProfileSetup({ navigate }: { navigate: (screen: Screen) => void }) {
-  const [heightUnit, setHeightUnit] = useState<HeightUnit>("cm");
-  const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
-  const [heightCm, setHeightCm] = useState<number | null>(175);
-  const [weightKg, setWeightKg] = useState<number | null>(70);
-  const [submitted, setSubmitted] = useState(false);
-
-  const feet = heightCm ? Math.floor(heightCm / 30.48) : 0;
-  const inches = heightCm ? Number(((heightCm / 2.54) % 12).toFixed(1)) : 0;
-  const stone = weightKg ? Math.floor(weightKg / 6.35029318) : 0;
-  const stonePounds = weightKg
-    ? Number((weightKg / 0.45359237 - stone * 14).toFixed(1))
-    : 0;
-  const heightValid = heightCm !== null && heightCm >= 80 && heightCm <= 250;
-  const weightValid = weightKg !== null && weightKg >= 25 && weightKg <= 350;
-  const numberOrNull = (value: string) => value === "" ? null : Number(value);
-
-  return (
-    <main className="profile-setup portal-arrival">
-      <header><Logo onClick={() => navigate("landing")} /><span>PROFILE SETUP · 01</span></header>
-      <section>
-        <div className="profile-intro">
-          <p className="section-index">LET'S PERSONALISE YOUR EXPERIENCE</p>
-          <CinematicText text="Your starting point." />
-          <p>Your height and weight help us personalise your fitness profile. You can update these details later in your settings.</p>
-          <div className="profile-orbit" aria-hidden="true"><Mark /><i /><i /></div>
-          <small>Stored as centimetres and kilograms in this frontend prototype. No health conclusions are calculated.</small>
-        </div>
-        <form noValidate onSubmit={(event) => {
-          event.preventDefault();
-          setSubmitted(true);
-          if (heightValid && weightValid) navigate("onboarding");
-        }}>
-          <div className="measurement-card">
-            <div className="measurement-head"><span>01</span><div><b>Height</b><small>Choose the measurement you know best.</small></div></div>
-            <div className="unit-switch" aria-label="Height unit">
-              {(["cm", "m", "ft"] as HeightUnit[]).map((unit) => <button type="button" key={unit} className={heightUnit === unit ? "active" : ""} onClick={() => setHeightUnit(unit)}>{unit === "ft" ? "ft / in" : unit}</button>)}
-            </div>
-            <div className="measurement-inputs">
-              {heightUnit === "cm" && <label>Centimetres<input type="number" min="80" max="250" step="0.1" value={heightCm ?? ""} placeholder="175" onChange={(event) => setHeightCm(numberOrNull(event.target.value))} /></label>}
-              {heightUnit === "m" && <label>Metres<input type="number" min="0.8" max="2.5" step="0.01" value={heightCm === null ? "" : Number((heightCm / 100).toFixed(2))} placeholder="1.75" onChange={(event) => { const value = numberOrNull(event.target.value); setHeightCm(value === null ? null : value * 100); }} /></label>}
-              {heightUnit === "ft" && <div className="split-fields"><label>Feet<input type="number" min="2" max="8" step="1" value={heightCm === null ? "" : feet} placeholder="5" onChange={(event) => { const value = numberOrNull(event.target.value); setHeightCm(value === null ? null : value * 30.48 + inches * 2.54); }} /></label><label>Inches<input type="number" min="0" max="11.9" step="0.1" value={heightCm === null ? "" : inches} placeholder="9" onChange={(event) => { const value = numberOrNull(event.target.value); setHeightCm(value === null ? null : feet * 30.48 + value * 2.54); }} /></label></div>}
-            </div>
-            {submitted && !heightValid && <p className="field-error">Enter a height between 80–250 cm, or its equivalent.</p>}
-          </div>
-
-          <div className="measurement-card">
-            <div className="measurement-head"><span>02</span><div><b>Weight</b><small>Used only to personalise your profile.</small></div></div>
-            <div className="unit-switch" aria-label="Weight unit">
-              {(["kg", "lb", "st"] as WeightUnit[]).map((unit) => <button type="button" key={unit} className={weightUnit === unit ? "active" : ""} onClick={() => setWeightUnit(unit)}>{unit === "st" ? "st + lb" : unit}</button>)}
-            </div>
-            <div className="measurement-inputs">
-              {weightUnit === "kg" && <label>Kilograms<input type="number" min="25" max="350" step="0.1" value={weightKg ?? ""} placeholder="70" onChange={(event) => setWeightKg(numberOrNull(event.target.value))} /></label>}
-              {weightUnit === "lb" && <label>Pounds<input type="number" min="55" max="772" step="0.1" value={weightKg === null ? "" : Number((weightKg / 0.45359237).toFixed(1))} placeholder="154" onChange={(event) => { const value = numberOrNull(event.target.value); setWeightKg(value === null ? null : value * 0.45359237); }} /></label>}
-              {weightUnit === "st" && <div className="split-fields"><label>Stone<input type="number" min="3" max="55" step="1" value={weightKg === null ? "" : stone} placeholder="11" onChange={(event) => { const value = numberOrNull(event.target.value); setWeightKg(value === null ? null : (value * 14 + stonePounds) * 0.45359237); }} /></label><label>Pounds<input type="number" min="0" max="13.9" step="0.1" value={weightKg === null ? "" : stonePounds} placeholder="0" onChange={(event) => { const value = numberOrNull(event.target.value); setWeightKg(value === null ? null : (stone * 14 + value) * 0.45359237); }} /></label></div>}
-            </div>
-            {submitted && !weightValid && <p className="field-error">Enter a weight between 25–350 kg, or its equivalent.</p>}
-          </div>
-          <div className="profile-actions"><Button variant="ghost" onClick={() => navigate("auth")}>Back</Button><Button type="submit" icon="arrow">Continue to onboarding</Button></div>
-        </form>
-      </section>
-    </main>
-  );
-}
-
-function Onboarding({ navigate }: { navigate: (screen: Screen) => void }) {
-  const [step, setStep] = useState(1);
-  return <main className="onboarding"><header><Logo onClick={() => navigate("landing")} /><span>Step {step} of 3</span></header><div className="progress"><i style={{ width: `${step * 33.33}%` }} /></div><section>{step === 1 && <><p className="section-index">LET'S GET ACQUAINTED</p><CinematicText as="h2" text="What should we call you?" /><p>This helps us make the experience feel like yours.</p><label>Your name<input defaultValue="Alex" /></label><div className="split-fields"><label>Age<input type="number" placeholder="Age" /></label><label>Gender<select defaultValue=""><option value="" disabled>Select</option><option>Woman</option><option>Man</option><option>Non-binary</option><option>Prefer not to say</option></select></label></div></>}{step === 2 && <><p className="section-index">YOUR PRACTICE</p><CinematicText as="h2" text="What are you training for?" /><p>Select any goals that feel relevant right now.</p><div className="choice-grid">{["Build strength", "Improve form", "Stay consistent", "Track progress", "Move more", "Train at home"].map((x, i) => <button className={i < 2 ? "selected" : ""} key={x}><span>{x}</span>{i < 2 && <Icon name="check" />}</button>)}</div></>}{step === 3 && <><p className="section-index">YOUR RHYTHM</p><CinematicText as="h2" text="Make it fit your day." /><p>You can change these preferences at any time.</p><label>Experience level<select><option>Getting started</option><option>Some experience</option><option>Experienced</option></select></label><label>Time available per day<select><option>15–30 minutes</option><option>30–45 minutes</option><option>45–60 minutes</option></select></label><p className="privacy-note">Your profile data is used only to personalize the experience.</p></>}<div className="onboard-actions">{step > 1 ? <Button variant="ghost" onClick={() => setStep(step - 1)}>Back</Button> : <span />}{step < 3 ? <Button onClick={() => setStep(step + 1)} icon="arrow">Continue</Button> : <Button onClick={() => navigate("dashboard")} icon="arrow">Enter KineticEye</Button>}</div></section></main>;
-}
-
-const navItems: [Screen, IconName, string][] = [["dashboard", "home", "Overview"], ["recorded", "chart", "Analyze video"], ["live", "play", "Live workout"], ["analytics", "chart", "My performance"], ["library", "grid", "Exercises"], ["eye", "eye", "The Eye"]];
-
-function AppShell({ screen, navigate, children }: { screen: Screen; navigate: (s: Screen) => void; children: React.ReactNode }) {
-  return <main className="app-shell"><aside><Logo compact onClick={() => navigate("landing")} /><nav>{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><span>{label}</span></button>)}</nav><button className={screen === "settings" ? "active settings-link" : "settings-link"} onClick={() => navigate("settings")}><Icon name="settings" /><span>Settings</span></button><div className="profile-chip"><span>AM</span><div><b>Alex Morgan</b><small>Starter plan</small></div></div></aside><div className="mobile-app-head"><Logo compact onClick={() => navigate("landing")} /><button onClick={() => navigate("settings")} aria-label="Settings"><Icon name="settings" /></button></div><div className="app-content">{children}</div><nav className="bottom-nav">{navItems.map(([id, icon, label]) => <button key={id} className={screen === id ? "active" : ""} onClick={() => navigate(id)}><Icon name={icon} /><small>{label === "My performance" ? "Progress" : label}</small></button>)}</nav></main>;
-}
-
-function Dashboard({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="dashboard"><header className="app-title"><div><p className="dashboard-date">{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }).toUpperCase()}</p><h1 className="dashboard-welcome">Your next move <em>starts here.</em></h1><span className="dashboard-intro">Track your movement. Improve with every session.</span></div><button className="icon-btn" onClick={() => navigate("settings")}><Icon name="user" /></button></header><section className="today-session"><div className="today-copy"><p className="section-index">TODAY'S FOCUS</p><h2>Push-up<br /><span>Foundations</span></h2><p>A focused session to build consistency and refine your movement pattern.</p><div className="session-facts"><span><Icon name="clock" /> 15 min</span><span><Icon name="spark" /> Form focus</span></div><Button onClick={() => navigate("recorded")} icon="arrow">Analyze recorded video</Button> <Button variant="secondary" onClick={() => navigate("live")} icon="play">Start live workout</Button></div><div className="today-image"><img src={PHOTO} alt="Push-up training session" /><div className="target"><Mark small /><span>PRIMARY<br /><b>UPPER BODY</b></span></div></div></section><section className="dashboard-grid"><div className="week-card"><div className="card-head"><div><p className="section-index">YOUR RHYTHM</p><h3>This week</h3></div><b>3 <small>/ 4 sessions</small></b></div><div className="week-days">{["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <div key={`${d}${i}`}><i className={i < 3 ? "done" : i === 3 ? "today" : ""}>{i < 3 && <Icon name="check" size={14} />}</i><span>{d}</span></div>)}</div><div className="progress-bar"><i /></div><p>One more session completes your weekly goal.</p></div><div className="recent-card"><div className="card-head"><div><p className="section-index">RECENT ACTIVITY</p><h3>Last session</h3></div><button onClick={() => navigate("analytics")}>View all <Icon name="arrow" size={16} /></button></div><div className="recent-row"><div className="mini-thumb"><img src={PHOTO} alt="" /></div><div><b>Push-up</b><span>Yesterday · 12:42</span></div><strong>24 <small>reps</small></strong></div></div></section></div>;
-}
-
-function Analytics({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="analytics"><header className="app-title"><div><p>MY PERFORMANCE</p><h1>Your movement, over time.</h1><span>Based on your recorded KineticEye sessions.</span></div><select><option>Last 30 days</option><option>Last 7 days</option></select></header><div className="stat-row"><article><p>SESSIONS</p><strong>12</strong><span>+3 this month</span></article><article><p>TOTAL REPS</p><strong>284</strong><span>Across recorded sessions</span></article><article><p>ACTIVE TIME</p><strong>3.4h</strong><span>+18% from last month</span></article></div><section className="chart-card"><div className="card-head"><div><p className="section-index">TRAINING VOLUME</p><h3>Weekly repetitions</h3></div><select><option>All exercises</option><option>Push-up</option></select></div><div className="chart"><div className="axis"><span>80</span><span>60</span><span>40</span><span>20</span><span>0</span></div><div className="bars">{[38, 54, 45, 72, 62, 84, 69].map((v, i) => <div key={i}><i style={{ height: `${v}%` }}><b>{v}</b></i><span>W{i + 1}</span></div>)}</div></div><p className="chart-note"><Icon name="spark" /> Your weekly volume has increased steadily across the last four recorded weeks.</p></section><section className="history"><div className="card-head"><div><p className="section-index">SESSION HISTORY</p><h3>Recent workouts</h3></div></div>{[["Push-up", "May 18", "24 reps", "12:42"], ["Push-up", "May 15", "21 reps", "11:08"], ["Push-up", "May 12", "18 reps", "09:54"]].map((r) => <button key={r[1]} onClick={() => navigate("summary")}><span className="history-icon"><Icon name="check" /></span><span><b>{r[0]}</b><small>{r[1]}</small></span><strong>{r[2]}</strong><em>{r[3]}</em><Icon name="chevron" /></button>)}</section></div>;
+function Dashboard({navigate, history, profile, openWorkout}: {
+  navigate: (screen: Screen) => void; history: ReturnType<typeof useWorkoutHistory>;
+  profile?: LocalProfile; openWorkout: (screen: Screen, exercise: Exercise) => void;
+}) {
+  const focus = dashboardFocus(profile ?? blankProfile, history.records[0]?.telemetry.exercise);
+  const exercise = exerciseDetails[focus.exercise];
+  return <div className="dashboard">
+    <header className="app-title"><div><h1 className="dashboard-welcome">{profile?.name ? `Welcome, ${profile.name}` : "Your next move starts here."}</h1>
+      <span>{focus.intro || "Track your movement and review your saved workouts."}</span></div>
+      <button className="icon-btn" aria-label="Open profile settings" onClick={() => navigate("settings")}><Icon name="user" /></button>
+    </header>
+    <section className="today-session"><div className="today-copy">
+      <p className="section-index">SUGGESTED PRACTICE</p><h2>{exercise.name}</h2>
+      <p>{focus.focus}</p>
+      {focus.minutes !== null && <div className="session-facts"><span><Icon name="clock" /> Up to {focus.minutes} minutes available</span></div>}
+      <div className="local-actions">
+        <Button onClick={() => openWorkout("prepare", focus.exercise)} icon="play">Prepare for a workout</Button>
+        <Button variant="secondary" onClick={() => openWorkout("recorded", focus.exercise)} icon="arrow">Analyze recorded video</Button>
+      </div>
+    </div><div className="today-image"><img src={exercise.image} alt={`${exercise.name} instructional reference`} /></div></section>
+    <DashboardHistory history={history} onHistory={() => navigate("analytics")} />
+  </div>;
 }
 
 /* KINETICEYE_EXERCISE_LIBRARY_V2: isolated data + working library interactions. */
 const exercises = [
   { name: "Push-up", category: "Upper body", meta: "Upper body · Foundational", status: "Tracking supported", img: "/images/push-up.webp", detail: "Counts repetitions · Measures elbow angle", cue: "Place your camera side-on so your entire body stays in frame." },
-  { name: "Bodyweight squat", category: "Lower body", meta: "Lower body · Foundational", status: "Planned", img: "/images/bodyweight-squat.webp", detail: "Leg strength · Bodyweight movement", cue: "Keep your heels grounded and lower at a comfortable depth." },
+  { name: "Bodyweight squat", category: "Lower body", meta: "Lower body · Foundational", status: "Tracking supported", img: "/images/bodyweight-squat.webp", detail: "Counts repetitions · Measures knee angle and projected depth", cue: "Keep your heels grounded and lower at a comfortable depth." },
   { name: "Reverse lunge", category: "Lower body", meta: "Lower body · Balance", status: "Planned", img: "/images/reverse-lunge.webp", detail: "Balance · Single-leg control", cue: "Step backward, keeping the front knee aligned with the foot." },
   { name: "Shoulder press", category: "Upper body", meta: "Upper body · Strength", status: "Planned", img: "/images/shoulder-press.webp", detail: "Upper-body strength · Overhead press", cue: "Press weights smoothly without arching your lower back." },
   { name: "Glute bridge", category: "Lower body", meta: "Lower body · Posterior chain", status: "Planned", img: "/images/glute-bridge.webp", detail: "Glute activation · Hip extension", cue: "Lie on your back and raise your hips while keeping your feet planted." },
@@ -1606,7 +1561,7 @@ const exercises = [
   { name: "Bird dog", category: "Mobility", meta: "Mobility · Stability", status: "Planned", img: "/images/bird-dog.webp", detail: "Core stability · Contralateral balance", cue: "From hands and knees, extend opposite arm and leg without twisting." },
 ] as const;
 
-function Library({ navigate }: { navigate: (s: Screen) => void }) {
+function Library({ openAnalysis }: { openAnalysis: (screen: "prepare" | "live" | "recorded", exercise: Exercise) => void }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
   const [page, setPage] = useState(1);
@@ -1618,17 +1573,13 @@ function Library({ navigate }: { navigate: (s: Screen) => void }) {
   );
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageItems = filtered.slice((page - 1) * pageSize, page * pageSize);
-  const openExercise = (exercise: (typeof exercises)[number]) => {
-    if (exercise.status === "Tracking supported") navigate("prepare");
-    else setSelected(exercise);
-  };
   return (
     <div className="library library-v2">
       <header className="app-title library-title">
         <div>
           <p>EXERCISE LIBRARY</p>
           <h1>Choose your <em>movement.</em></h1>
-          <span>Explore eight exercise references. Push-up tracking is available; the others are planned.</span>
+          <span>Live and recorded tracking are available for push-ups and bodyweight squats.</span>
         </div>
       </header>
       <div className="library-tools">
@@ -1655,7 +1606,7 @@ function Library({ navigate }: { navigate: (s: Screen) => void }) {
               <h3>{exercise.name}</h3>
               <span>{exercise.detail}</span>
             </div>
-            <button type="button" className="exercise-action" aria-label={`${exercise.status === "Tracking supported" ? "Open" : "View planned details for"} ${exercise.name}`} title={exercise.status === "Tracking supported" ? "Open exercise" : "View exercise details"} onClick={() => openExercise(exercise)}>
+            <button type="button" className="exercise-action" aria-label={`${exercise.status === "Tracking supported" ? "Open" : "View planned details for"} ${exercise.name}`} title={exercise.status === "Tracking supported" ? "Open exercise" : "View exercise details"} onClick={() => setSelected(exercise)}>
               <Icon name={exercise.status === "Tracking supported" ? "arrow" : "clock"} />
             </button>
           </article>
@@ -1672,11 +1623,17 @@ function Library({ navigate }: { navigate: (s: Screen) => void }) {
           <button className="exercise-modal-close" type="button" onClick={() => setSelected(null)} aria-label="Close exercise details">×</button>
           <img src={selected.img} alt={`${selected.name} reference`} />
           <div>
-            <p className="section-index">EXERCISE REFERENCE · TRACKING PLANNED</p>
+            <p className="section-index">{selected.status === "Tracking supported" ? "EXERCISE ANALYSIS" : "EXERCISE REFERENCE"}</p>
             <h2 id="exercise-dialog-title">{selected.name}</h2>
             <p>{selected.detail}</p>
             <p className="exercise-cue">{selected.cue}</p>
-            <p className="exercise-modal-notice">Real-time analysis for this movement is not implemented yet. Currently, KineticEye supports push-up tracking.</p>
+            {selected.status === "Tracking supported" ? (
+              <div className="exercise-modal-actions">
+                <Button variant="secondary" onClick={() => openAnalysis("prepare", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Camera setup and posture</Button>
+                <Button onClick={() => openAnalysis("live", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Start live workout</Button>
+                <Button variant="secondary" onClick={() => openAnalysis("recorded", selected.name === "Bodyweight squat" ? "squat" : "pushup")}>Analyze recorded video</Button>
+              </div>
+            ) : <p className="exercise-modal-notice">Tracking is planned for this movement.</p>}
             <button type="button" className="exercise-modal-dismiss" onClick={() => setSelected(null)}>Back to exercises</button>
           </div>
         </section>
@@ -1685,56 +1642,230 @@ function Library({ navigate }: { navigate: (s: Screen) => void }) {
   );
 }
 
-function Prepare({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="prepare"><header><button onClick={() => navigate("library")}><span>←</span> Exercise library</button><Logo compact onClick={() => navigate("landing")} /><span>PREPARE</span></header><main><section className="prep-visual"><img src={PHOTO} alt="Push-up starting position reference" /><div className="frame-corners" /><span className="reference-label">STARTING POSITION REFERENCE</span></section><section className="prep-copy"><p className="section-index">UPPER BODY · FOUNDATIONAL</p><CinematicText text="Push-up" /><p>Find enough space to extend your body fully. Place your camera side-on so your shoulders, hips and ankles stay visible.</p><div className="prep-checks"><div><span>01</span><p><b>Set your space</b>Keep your full body within the frame.</p><Icon name="check" /></div><div><span>02</span><p><b>Place your camera</b>Position it securely at hip height.</p><Icon name="check" /></div><div><span>03</span><p><b>Check your lighting</b>Avoid strong light behind you.</p><Icon name="check" /></div></div><div className="camera-status"><span><i /> Camera ready</span><select><option>FaceTime HD Camera</option></select></div><p className="privacy-note">Video is processed for this prototype experience and is not stored. Tracking shown here is simulated.</p><Button onClick={() => navigate("recorded")} icon="arrow">Analyze recorded video</Button> <Button variant="secondary" onClick={() => navigate("live")} icon="play">Start live workout</Button><p className="privacy-note">Live tracking uses your webcam and the local FastAPI analysis service.</p></section></main></div>;
-}
+const preparationPosture: Record<Exercise, string> = {
+  pushup: "Start in a high plank with hands under your shoulders, elbows extended comfortably, and shoulders, hips and ankles in a line.",
+  squat: "Stand tall with feet about shoulder-width apart. Keep your heels grounded and let your knees follow the direction of your toes as you lower.",
+};
 
-function Workout({ navigate }: { navigate: (s: Screen) => void }) {
-  const [paused, setPaused] = useState(false);
-  const [seconds, setSeconds] = useState(42);
+const previewLabels = {
+  off: "Preview off",
+  opening: "Opening camera…",
+  connected: "Camera connected",
+  denied: "Camera permission denied",
+  unavailable: "Camera unavailable",
+  disconnected: "Camera disconnected",
+  error: "Camera could not open",
+};
+
+const permissionLabels = {
+  "not-requested": "Permission has not been requested for this preview.",
+  granted: "Camera permission granted.",
+  denied: "Check the site’s camera settings before retrying.",
+  undetermined: "The browser did not confirm camera access.",
+};
+
+function Prepare({exercise, onExercise, navigate}: {
+  exercise: Exercise;
+  onExercise: (exercise: Exercise) => void;
+  navigate: (screen: Screen, cameraDeviceId?: string) => void;
+}) {
+  const camera = useRef<PreparationCamera | null>(null);
+  const video = useRef<HTMLVideoElement | null>(null);
+  const [preview, setPreview] = useState<PreparationCameraState>(initialPreparationCamera);
+  const details = exerciseDetails[exercise];
+  const opening = preview.status === "opening";
+
   useEffect(() => {
-    if (paused) return;
-    const id = window.setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [paused]);
-  const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  return <main className="workout"><header><Logo compact onClick={() => navigate("landing")} /><span className="workout-title"><i /> PUSH-UP · SIMULATED LIVE PREVIEW</span><span className="workout-time">{time}</span></header><div className="workout-stage"><img src={PHOTO} alt="Simulated live camera workout preview" /><div className="stage-shade" /><div className="frame-corners" /><div className="tracking-person" aria-hidden="true"><i className="head" /><i className="bone b1" /><i className="bone b2" /><i className="bone b3" /><i className="joint j1" /><i className="joint j2" /><i className="joint j3" /></div><span className="detect-label"><i /> POSE DETECTED</span><div className="angle-live"><small>ELBOW ANGLE</small><b>91°</b></div><div className="workout-data"><div><span>REPETITIONS</span><strong>12</strong></div><div><span>CURRENT PHASE</span><strong>Pressing up</strong></div><div><span>FORM STATUS</span><strong><i /> Aligned</strong></div></div>{paused && <div className="pause-overlay"><Mark /><p>SESSION PAUSED</p><h2>Take your time.</h2><span>Your progress is held at 12 repetitions.</span><Button onClick={() => setPaused(false)} icon="play">Resume workout</Button></div>}</div><div className="workout-controls"><p><b>Keep your hips aligned</b><span>Move through a comfortable range and keep breathing.</span></p><div><Button variant="secondary" onClick={() => setPaused(!paused)} icon={paused ? "play" : "pause"}>{paused ? "Resume" : "Pause"}</Button><Button variant="danger" onClick={() => navigate("summary")}>Finish session</Button></div></div></main>;
+    const controller = new PreparationCamera(navigator.mediaDevices, setPreview);
+    camera.current = controller;
+    return () => {
+      controller.dispose();
+      camera.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !preview.stream) return;
+    element.srcObject = preview.stream;
+    return () => { element.srcObject = null; };
+  }, [preview.stream]);
+
+  const leave = (screen: Screen) => {
+    camera.current?.dispose();
+    navigate(screen, screen === "live" ? preview.deviceId : undefined);
+  };
+
+  return (
+    <div className="prepare">
+      <header>
+        <button type="button" onClick={() => leave("library")}><span aria-hidden="true">←</span> Exercise library</button>
+        <Logo compact onClick={() => leave("landing")} />
+        <span>PREPARE</span>
+      </header>
+      <main>
+        <figure className="prep-visual" aria-labelledby="prep-visual-label">
+          <div className="prep-media">
+            {preview.stream
+              ? <video ref={video} autoPlay playsInline muted aria-label="Local camera framing preview" />
+              : <img src={details.image} alt={`${details.name} posture reference`} />}
+            <div className="frame-corners" aria-hidden="true" />
+          </div>
+          <figcaption id="prep-visual-label" className="prep-caption">
+            <strong>{preview.stream ? "Local camera preview" : "Exercise posture reference"}</strong>
+            <span>{preview.stream ? "Use the corners to frame your full body. Pose analysis starts in the workout." : "Instructional reference. Follow the setup cues before starting."}</span>
+          </figcaption>
+        </figure>
+        <section className="prep-copy">
+          <ExerciseSelector exercise={exercise} onChange={onExercise} />
+          <CinematicText key={exercise} text={details.name} />
+          <p>{preparationPosture[exercise]}</p>
+          <ul className="prep-checks" aria-label="Before you start">
+            <li><strong>Frame your full body</strong><span>Leave space around your head and feet throughout the movement.</span></li>
+            <li><strong>Set the camera side-on</strong><span>Keep it level and include your {details.joints} in the frame.</span></li>
+            <li><strong>Check your lighting</strong><span>Light yourself from the front or side and avoid a bright window behind you.</span></li>
+          </ul>
+          <div className="prep-camera">
+            <div role="status" className="prep-camera-status">
+              <strong data-connected={preview.status === "connected"}>{previewLabels[preview.status]}</strong>
+              <span>{preview.detail || permissionLabels[preview.permission]}</span>
+            </div>
+            <label>
+              Preview camera
+              <select value={preview.deviceId} disabled={opening || preview.devices.length === 0}
+                onChange={event => camera.current?.select(event.target.value)}>
+                <option value="">Browser default</option>
+                {preview.devices.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
+              </select>
+            </label>
+            <Button variant="secondary" disabled={opening || !navigator.mediaDevices?.getUserMedia}
+              onClick={() => preview.stream ? camera.current?.close() : void camera.current?.open()}>
+              {preview.stream ? "Disable camera preview" : "Enable camera preview"}
+            </Button>
+          </div>
+          <div className="prep-actions">
+            <Button onClick={() => leave("live")} disabled={opening} icon="play">Start live workout</Button>
+            <Button variant="secondary" onClick={() => leave("recorded")} icon="arrow">Analyze recorded video</Button>
+          </div>
+          <p className="privacy-note">
+            The optional camera preview starts when you enable it and stays in this browser. Live analysis sends sampled frames and recorded analysis sends the selected file to the configured backend.
+            A local backend processes video on your computer. A hosted backend processes it on the remote server.
+            Browser history stores workout measurements such as repetitions, timing and form observations. It does not include raw footage.
+          </p>
+        </section>
+      </main>
+    </div>
+  );
 }
 
-function Summary({ navigate }: { navigate: (s: Screen) => void }) {
-  return <main className="summary"><header><Logo compact onClick={() => navigate("landing")} /><span>SESSION COMPLETE</span></header><section><div className="summary-mark"><Mark /><span><Icon name="check" /></span></div><p className="section-index">WORKOUT RECORDED</p><CinematicText text="Strong work, Alex." /><p>You completed a focused push-up session. This is your third recorded workout this week.</p><div className="summary-stats"><div><span>TOTAL REPS</span><strong>24</strong></div><div><span>DURATION</span><strong>12:42</strong></div><div><span>EXERCISE</span><strong>Push-up</strong></div></div><div className="session-spark"><div><span>SESSION RHYTHM</span><svg viewBox="0 0 500 100" preserveAspectRatio="none"><path d="M0 72 C40 72 45 28 85 28 S125 75 165 72 205 20 245 28 285 78 325 68 365 18 405 30 450 75 500 64" /></svg></div><p><Icon name="spark" /><span><b>First-session note</b>This session has been saved as a baseline. Complete another push-up session to unlock comparisons.</span></p></div><div className="summary-actions"><Button onClick={() => navigate("analytics")} icon="chart">View analytics</Button><Button variant="secondary" onClick={() => navigate("prepare")}>Start another workout</Button><button onClick={() => navigate("dashboard")}>Return to dashboard</button></div></section></main>;
-}
-
-function Eye({ navigate }: { navigate: (s: Screen) => void }) {
-  return <div className="eye-page"><header className="app-title"><div><p>AI OVERVIEW · PREVIEW</p><h1>The Eye</h1><span>A clearer way to understand your movement records.</span></div><span className="planned-badge">PLANNED CAPABILITY</span></header><section className="eye-hero-card"><div className="eye-rings"><Mark /><span className="ring-label">READY / PREVIEW</span></div><div><p className="section-index">GOOD MORNING, ALEX</p><CinematicText as="h2" text="Your week is taking shape." /><p>You have three recorded sessions this week. The summaries below use session records only; AI interpretation is not yet active.</p><Button onClick={() => navigate("analytics")} icon="arrow">Review your records</Button></div></section><div className="eye-columns"><section><p className="section-index">VERIFIED MEASUREMENTS</p><h3>What we can show now</h3><div className="insight-row"><Icon name="chart" /><p><b>Training frequency</b>3 recorded sessions this week, one away from your goal.</p></div><div className="insight-row"><Icon name="clock" /><p><b>Time in motion</b>34 minutes across your last three sessions.</p></div></section><section className="future-panel"><span><Icon name="spark" /> FUTURE INSIGHT</span><h3>Movement pattern explanations</h3><p>Planned features may help explain joint-angle trends, phase timing and changes across comparable sessions.</p><small>Not generated from your data in this prototype.</small></section></div></div>;
-}
-
-function Settings() {
-  return <div className="settings"><header className="app-title"><div><p>ACCOUNT</p><h1>Settings</h1><span>Manage your profile, accessibility and privacy.</span></div></header><section><div className="settings-nav"><button className="active">Profile</button><button>Preferences</button><button>Accessibility</button><button>Privacy & camera</button><button>Notifications</button></div><form><div className="avatar-row"><span>AM</span><div><b>Profile photo</b><small>Optional. JPG or PNG.</small></div><Button variant="secondary">Upload</Button></div><label>Full name<input defaultValue="Alex Morgan" /></label><label>Email address<input defaultValue="alex@example.com" /></label><div className="split-fields"><label>Height<input type="number" defaultValue="175" /><small>Centimetres</small></label><label>Weight<input type="number" defaultValue="70" /><small>Kilograms</small></label></div><div className="split-fields"><label>Experience<select><option>Getting started</option></select></label><label>Daily time<select><option>15–30 minutes</option></select></label></div><div className="setting-toggle"><div><b>Reduced motion</b><span>Minimize non-essential interface animation.</span></div><button aria-label="Toggle reduced motion"><i /></button></div><Button>Save changes</Button></form></section></div>;
-}
+const ACTIVE_PROFILE = "kineticeye.activeLocalProfile";
+const LEGACY_PROFILE = "kineticeye.demoProfile";
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("landing");
-  const navigate = (next: Screen) => { setScreen(next); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  let content: React.ReactNode;
-  if (screen === "landing") content = <Landing navigate={navigate} />;
-  else if (screen === "auth") content = <Auth navigate={navigate} />;
-  else if (screen === "profile") content = <ProfileSetup navigate={navigate} />;
-  else if (screen === "onboarding") content = <Onboarding navigate={navigate} />;
-  else if (screen === "prepare") content = <Prepare navigate={navigate} />;
-  else if (screen === "workout") content = <Workout navigate={navigate} />;
-  else if (screen === "summary") content = <Summary navigate={navigate} />;
-  else if (screen === "live") content = <AppShell screen={screen} navigate={navigate}><LiveWorkoutPanel onBack={() => navigate("dashboard")} /></AppShell>;
-  else if (screen === "recorded") content = <AppShell screen={screen} navigate={navigate}><VideoAnalysisPanel onBack={() => navigate("dashboard")} /></AppShell>;
-  else {
-  const views: Record<string, React.ReactNode> = {
-    dashboard: <Dashboard navigate={navigate} />,
-    analytics: <Analytics navigate={navigate} />,
-    library: <Library navigate={navigate} />,
-    eye: <Eye navigate={navigate} />,
-    settings: <Settings />,
+  const [profiles, setProfiles] = useState<LocalProfile[]>([]);
+  const [profile, setProfile] = useState("guest");
+  const [loading, setLoading] = useState(true);
+  const [storageError, setStorageError] = useState(false);
+  const [screen, setScreen] = useState<Screen>(() => new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "landing");
+  const [exercise, setExercise] = useState<Exercise>("pushup");
+  const [liveCameraDeviceId, setLiveCameraDeviceId] = useState("");
+  const active = profiles.find(candidate => candidate.id === profile);
+  const preferences = active ?? blankProfile;
+  const history = useWorkoutHistory(profile);
+
+  useEffect(() => {
+    let disposed = false;
+    const load = async () => {
+      let prior: string | null = null;
+      let legacy: string | null = null;
+      try {
+        prior = localStorage.getItem(ACTIVE_PROFILE);
+        legacy = sessionStorage.getItem(LEGACY_PROFILE);
+        if (!prior && legacy && /^[a-f0-9]{64}$/.test(legacy)) {
+          const recovered = await profileRepository().recover(legacy);
+          if (recovered) localStorage.setItem(ACTIVE_PROFILE, legacy);
+        }
+        sessionStorage.removeItem(LEGACY_PROFILE);
+      } catch { if (!disposed) setStorageError(true); }
+      try {
+        const saved = await profileRepository().list();
+        if (disposed) return;
+        setProfiles(saved);
+        const selected = prior || legacy;
+        if (saved.some(row => row.id === selected) && isLocalProfileId(selected)) {
+          setProfile(selected);
+          setScreen(current => current === "landing" ? "dashboard" : current);
+        }
+      } catch { if (!disposed) setStorageError(true); }
+      finally { if (!disposed) setLoading(false); }
+    };
+    void load();
+    return () => { disposed = true; };
+  }, []);
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("profile-reduced-motion", preferences.reducedMotion);
+    return () => document.documentElement.classList.remove("profile-reduced-motion");
+  }, [preferences.reducedMotion]);
+
+  const navigate = (next: Screen, cameraDeviceId = "") => {
+    if (next === "live") setLiveCameraDeviceId(cameraDeviceId);
+    setScreen(next);
+    window.scrollTo({top: 0, behavior: next === "prepare" || screen === "prepare" || prefersReducedMotion() ? "instant" : "smooth"});
   };
-    content = <AppShell screen={screen} navigate={navigate}>{views[screen]}</AppShell>;
+  const selectProfile = (id: string) => {
+    try { localStorage.setItem(ACTIVE_PROFILE, id); sessionStorage.removeItem(LEGACY_PROFILE); }
+    catch { setStorageError(true); }
+    setProfile(id);
+    setExercise("pushup");
+    setLiveCameraDeviceId("");
+    navigate("dashboard");
+  };
+  const saveProfile = (saved: LocalProfile) => {
+    setProfiles(previous => [...previous.filter(row => row.id !== saved.id), saved]);
+    if (profile !== saved.id) selectProfile(saved.id);
+  };
+  const openWorkout = (next: Screen, movement: Exercise) => { setExercise(movement); navigate(next); };
+  const profileName = active ? active.name || "Local profile" : "Guest";
+  let content: React.ReactNode;
+  if (loading) return <p className="local-profile-page" role="status">Loading local profiles…</p>;
+  if (screen === "landing") content = <Landing navigate={navigate} />;
+  else if (screen === "auth") content = <Profiles profiles={profiles} active={profile}
+    onOpen={id => {
+      if (id === "guest" || profiles.some(row => row.id === id)) selectProfile(id);
+      else void profileRepository().list().then(next => { setProfiles(next); selectProfile(id); }).catch(() => setStorageError(true));
+    }} onCreate={() => navigate("onboarding")} onClose={() => navigate(active ? "dashboard" : "landing")} />;
+  else if (screen === "onboarding") content = <main className="local-profile-page"><h1>Create a local profile</h1>
+    <p>All fields are optional. Your information is saved in this browser when you choose Save local profile.</p>
+    <ProfileEditor onSave={saveProfile} onCancel={() => navigate("auth")} /></main>;
+  else if (screen === "prepare") content = <Prepare exercise={exercise} onExercise={setExercise} navigate={navigate} />;
+  else {
+    const views: Partial<Record<Screen, React.ReactNode>> = {
+      dashboard: <Dashboard navigate={navigate} history={history} profile={active} openWorkout={openWorkout} />,
+      analytics: <WorkoutPerformance key={profile} history={history} />,
+      library: <Library openAnalysis={openWorkout} />,
+      eye: <EyePanel key={profile} profile={profile} records={history.records} loading={history.loading} historyError={history.error}
+        preferences={preferences} onHistory={() => navigate("analytics")} />,
+      demo: <DemoPanel onLive={() => navigate("live")} onRecorded={() => navigate("recorded")} />,
+      live: <LiveWorkoutPanel cameraDeviceId={liveCameraDeviceId} key={profile + exercise} saveWorkout={history.save}
+        initialGhost={preferences.ghost} initialVoice={preferences.voice} beginner={preferences.experience === "beginner"}
+        exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} />,
+      recorded: <VideoAnalysisPanel key={profile + exercise} saveWorkout={history.save}
+        exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} />,
+      settings: <div className="settings local-settings" key={profile}>
+        <header className="app-title"><div><h1>Settings</h1><span>{profileName} · Browser-local profile</span></div></header>
+        <div className="local-actions">
+          <Button variant="secondary" onClick={() => navigate("auth")}>{active ? "Switch profile" : "Choose or create a local profile"}</Button>
+          {active && <Button variant="ghost" onClick={() => selectProfile("guest")}>Leave profile</Button>}
+        </div>
+        {active && <ProfileEditor profile={active} onSave={saveProfile} />}
+        <ProfilePrivacy profile={active} clear={history.clear} onDelete={() => {
+          setProfiles(previous => previous.filter(row => row.id !== profile));
+          selectProfile("guest");
+        }} />
+      </div>,
+    };
+    content = <AppShell key={profile} screen={screen} navigate={navigate} profileName={profileName}>{views[screen]}</AppShell>;
   }
-  return <><KineticCursor />{content}</>;
+  return <>{!preferences.reducedMotion && <KineticCursor />}{storageError && <p className="local-storage-warning" role="status">Some browser storage is unavailable. Changes may not survive a reload.</p>}{content}</>;
 }

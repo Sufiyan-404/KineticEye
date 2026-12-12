@@ -1,5 +1,12 @@
 # KineticEye — AI-Powered Sports Video Analytics & Exercise Form Analysis
 
+## Phase 2 verification
+
+See [the Phase 2 audit and verification guide](docs/PHASE_2.md) for the live counter root cause,
+benchmark results, exact PowerShell steps, and staging instructions. The [API contract](docs/API.md)
+covers upload progress and optional workout coaching. Full-frame video analysis and built-in coaching
+tips are the defaults.
+
 ## Website & Project Links
 
 - **Deployed Website:** https://kineticeye-fitness.onrender.com (confirm the assigned frontend URL)
@@ -257,6 +264,8 @@ KineticEye/
 | GET | `/health` | Backend health verification |
 | POST | `/analyze-video` | Recorded push-up video analysis |
 | WebSocket | `/ws/live` | Real-time webcam exercise analysis |
+| GET | `/analysis-progress/{analysis_id}` | Read progress for an active upload |
+| POST | `/coaching` | Request coaching from a completed recorded workout |
 | GET | `/docs` | Interactive FastAPI documentation |
 
 ### Health Check Response
@@ -358,6 +367,7 @@ Open the frontend URL displayed in the terminal.
 ### Step 9: Build the Frontend for Production
 
 ```powershell
+pnpm exec tsc --noEmit
 pnpm build
 ```
 
@@ -446,6 +456,7 @@ Backend:
 ```env
 KINETICEYE_ALLOWED_ORIGINS=<deployed-frontend-origin>
 KINETICEYE_MAX_UPLOAD_MB=25
+KINETICEYE_COACH_PROVIDER=off
 ```
 
 The allowed origin must match the deployed frontend URL exactly, without a trailing slash.
@@ -471,7 +482,7 @@ The backend includes automated tests covering:
 To run the tests:
 
 ```powershell
-python -m pip install pytest httpx
+python -m pip install pytest
 
 cd person2\src
 
@@ -482,15 +493,15 @@ python -m pytest -q
 
 | Test or Validation | Result |
 |---|---|
-| Backend automated tests | 364 passed |
+| Backend automated tests | 379 passed after Phase 2 cloud integration |
 | Backend test failures | 0 |
 | Python dependency validation | Passed |
 | Backend runtime imports | Passed |
 | MediaPipe engine initialization | Passed |
 | Local frontend production build | Passed |
-| Linux Docker image build | Passed |
-| Render backend deployment | Successful |
-| Render frontend deployment | Successful |
+| Linux Docker image build | Historical pass, Phase 2 image build pending |
+| Render backend deployment | Historical deployment, Phase 2 staging pending |
+| Render frontend deployment | Historical deployment, Phase 2 staging pending |
 | Cloud-based live webcam validation | Pending final manual testing |
 | Cloud-based recorded video validation | Pending final manual testing |
 

@@ -1,0 +1,445 @@
+{
+  "version": "exercise-knowledge-v1",
+  "review": "Editorial draft. Application-specific guidance has not been clinically reviewed.",
+  "sources": {
+    "ace": {
+      "title": "ACE Exercise Library",
+      "url": "https://www.acefitness.org/resources/everyone/exercise-library/"
+    },
+    "acsm": {
+      "title": "ACSM position stand on progression models in resistance training for healthy adults",
+      "url": "https://doi.org/10.1249/MSS.0b013e3181915670"
+    },
+    "nih": {
+      "title": "MedlinePlus Sports Injuries",
+      "url": "https://medlineplus.gov/sportsinjuries.html"
+    },
+    "ke": {
+      "title": "KineticEye workout telemetry and measurement limitations",
+      "url": null
+    }
+  },
+  "entries": [
+    {
+      "id": "push-start",
+      "exercise": "pushup",
+      "codes": [
+        "cycle"
+      ],
+      "topic": "Push-up starting position",
+      "keywords": [
+        "start",
+        "setup",
+        "hands",
+        "baseline"
+      ],
+      "guidance": "Start with hands underneath or slightly outside your shoulders. Extend the arms comfortably and move your torso and hips together.",
+      "limitation": "KineticEye validates a side-view starting position using provisional rules.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-control",
+      "exercise": "pushup",
+      "codes": [
+        "cycle",
+        "tempo"
+      ],
+      "topic": "Push-up lowering and rising",
+      "keywords": [
+        "count",
+        "repetition",
+        "control",
+        "press",
+        "lower"
+      ],
+      "guidance": "Lower smoothly, pause if useful, and press back to the same stable top position.",
+      "limitation": "A partial movement can be excluded by the repetition counter.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-trunk",
+      "exercise": "pushup",
+      "codes": [
+        "alignment"
+      ],
+      "topic": "Push-up trunk alignment",
+      "keywords": [
+        "hips",
+        "sag",
+        "alignment",
+        "trunk",
+        "body"
+      ],
+      "guidance": "Keep your torso and hips moving together. Use a higher, stable hand support if you cannot keep that alignment.",
+      "limitation": "Side-view alignment does not establish bilateral symmetry.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-depth",
+      "exercise": "pushup",
+      "codes": [
+        "depth"
+      ],
+      "topic": "Push-up depth",
+      "keywords": [
+        "depth",
+        "range",
+        "bottom",
+        "shallow"
+      ],
+      "guidance": "Practice a repeatable lowering depth you can control comfortably, then return to the top.",
+      "limitation": "The app's depth target is a prototype rule, not a clinical standard.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-arms",
+      "exercise": "pushup",
+      "codes": [
+        "shoulder"
+      ],
+      "topic": "Push-up upper-arm position",
+      "keywords": [
+        "arms",
+        "shoulders",
+        "elbow"
+      ],
+      "guidance": "Keep your upper arms moving smoothly on each descent and press. Reduce the difficulty if your arm path becomes inconsistent.",
+      "limitation": "A side view measures only the tracked side.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-progress",
+      "exercise": "pushup",
+      "codes": [],
+      "topic": "Beginner push-up progression",
+      "keywords": [
+        "beginner",
+        "easier",
+        "incline",
+        "progression"
+      ],
+      "guidance": "Start with a wall or stable raised surface if needed. Lower the support gradually as you gain control.",
+      "limitation": "An incline variation may not match KineticEye's standard side-view rules.",
+      "references": [
+        "ace",
+        "acsm",
+        "ke"
+      ]
+    },
+    {
+      "id": "push-camera",
+      "exercise": "pushup",
+      "codes": [
+        "camera"
+      ],
+      "topic": "Push-up camera setup",
+      "keywords": [
+        "camera",
+        "tracking",
+        "framing",
+        "visible"
+      ],
+      "guidance": "Place the camera side-on so your shoulders, elbows, wrists, hips and ankles stay visible throughout the rep.",
+      "limitation": "Occlusion or the wrong viewing angle can make measurements unavailable.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-start",
+      "exercise": "squat",
+      "codes": [
+        "cycle"
+      ],
+      "topic": "Squat standing readiness",
+      "keywords": [
+        "start",
+        "stance",
+        "standing",
+        "setup"
+      ],
+      "guidance": "Start upright with a comfortable stance, feet supported and space to lower and stand without losing balance.",
+      "limitation": "The standing-readiness rule is specific to the app.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-control",
+      "exercise": "squat",
+      "codes": [
+        "cycle",
+        "tempo"
+      ],
+      "topic": "Squat descent and ascent",
+      "keywords": [
+        "count",
+        "repetition",
+        "descent",
+        "stand",
+        "control"
+      ],
+      "guidance": "Bend your hips and knees together as you lower. Stand up smoothly through the same stance.",
+      "limitation": "An incomplete return to standing might not count as a full cycle.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-depth",
+      "exercise": "squat",
+      "codes": [
+        "depth"
+      ],
+      "topic": "Squat depth",
+      "keywords": [
+        "depth",
+        "range",
+        "bottom",
+        "shallow"
+      ],
+      "guidance": "Use a comfortable depth that you can repeat while maintaining balance and control.",
+      "limitation": "KineticEye estimates projected depth from a side view. Its scoring target is provisional.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-trunk",
+      "exercise": "squat",
+      "codes": [
+        "alignment",
+        "trunk"
+      ],
+      "topic": "Squat trunk inclination",
+      "keywords": [
+        "trunk",
+        "lean",
+        "inclination",
+        "torso"
+      ],
+      "guidance": "Let your trunk incline naturally as your hips and knees bend. Aim for a repeatable, controlled path.",
+      "limitation": "Trunk inclination varies with stance and body proportions. The app uses a provisional threshold.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-joints",
+      "exercise": "squat",
+      "codes": [
+        "knee",
+        "hip"
+      ],
+      "topic": "Squat knee and hip motion",
+      "keywords": [
+        "knees",
+        "hips",
+        "joint",
+        "alignment"
+      ],
+      "guidance": "Let your hips and knees bend together. Keep your knees moving in the direction of your feet.",
+      "limitation": "A side view cannot reliably assess inward knee movement, heel movement, or left-right symmetry.",
+      "references": [
+        "ace",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-progress",
+      "exercise": "squat",
+      "codes": [],
+      "topic": "Beginner squat progression",
+      "keywords": [
+        "beginner",
+        "easier",
+        "chair",
+        "progression"
+      ],
+      "guidance": "Practice sitting back toward a stable chair and standing smoothly. Progress to an unsupported squat when you can keep control.",
+      "limitation": "A chair-assisted variation may not match the app's standard counting rules.",
+      "references": [
+        "ace",
+        "acsm",
+        "ke"
+      ]
+    },
+    {
+      "id": "squat-camera",
+      "exercise": "squat",
+      "codes": [
+        "camera"
+      ],
+      "topic": "Squat camera setup",
+      "keywords": [
+        "camera",
+        "tracking",
+        "framing",
+        "visible"
+      ],
+      "guidance": "Set the camera side-on with your shoulders, hips, knees and ankles visible from standing through the bottom position.",
+      "limitation": "The app estimates two-dimensional movement from the tracked side.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "general-tempo",
+      "exercise": "general",
+      "codes": [
+        "tempo"
+      ],
+      "topic": "Tempo and movement consistency",
+      "keywords": [
+        "consistency",
+        "tempo",
+        "variation",
+        "timing"
+      ],
+      "guidance": "Use a steady lowering and rising rhythm. Compare repetition timing only across similar sets.",
+      "limitation": "Tempo variation describes measured movement. It does not establish physiological fatigue.",
+      "references": [
+        "acsm",
+        "ke"
+      ]
+    },
+    {
+      "id": "general-recovery",
+      "exercise": "general",
+      "codes": [],
+      "topic": "Recovery and gradual progression",
+      "keywords": [
+        "recover",
+        "rest",
+        "progress",
+        "frequency",
+        "goals"
+      ],
+      "guidance": "Use manageable sets and leave time to recover. Increase difficulty gradually when you can repeat the movement with control.",
+      "limitation": "Workout telemetry alone cannot determine how recovered you are.",
+      "references": [
+        "acsm",
+        "ke"
+      ]
+    },
+    {
+      "id": "general-tracking",
+      "exercise": "general",
+      "codes": [
+        "camera"
+      ],
+      "topic": "Tracking confidence",
+      "keywords": [
+        "unavailable",
+        "tracking",
+        "camera",
+        "confidence",
+        "visible"
+      ],
+      "guidance": "If coverage is low, adjust the side-view framing and try a short controlled set with the needed joints visible.",
+      "limitation": "Missing tracking data makes it harder to assess form or count repetitions.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "general-variants",
+      "exercise": "general",
+      "codes": [],
+      "topic": "Exercise variation limits",
+      "keywords": [
+        "variation",
+        "supported",
+        "exercise",
+        "variation"
+      ],
+      "guidance": "Choose the matching exercise in KineticEye and use the standard variation when you want comparable measurements.",
+      "limitation": "Unsupported variations and front-view footage can affect readiness, counting and scoring.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "general-score",
+      "exercise": "general",
+      "codes": [
+        "score"
+      ],
+      "topic": "Understanding the form score",
+      "keywords": [
+        "score",
+        "compare",
+        "lower",
+        "quality",
+        "progress",
+        "versions"
+      ],
+      "guidance": "Compare scores for the same exercise and compatible scoring versions. Review coverage and recorded form observations alongside the score.",
+      "limitation": "The score is provisional and may be unavailable. It is not a clinical judgment.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "general-metrics",
+      "exercise": "general",
+      "codes": [
+        "degradation"
+      ],
+      "topic": "Measurement and fatigue limits",
+      "keywords": [
+        "measure",
+        "fatigue",
+        "landmarks",
+        "pain",
+        "degradation",
+        "angle",
+        "watched"
+      ],
+      "guidance": "Review the measured changes in movement quality alongside tracking coverage and context.",
+      "limitation": "KineticEye cannot infer injury risk, prove physiological fatigue, or measure missing angles.",
+      "references": [
+        "ke"
+      ]
+    },
+    {
+      "id": "general-pain",
+      "exercise": "general",
+      "codes": [
+        "pain"
+      ],
+      "topic": "Significant pain and safety",
+      "keywords": [
+        "pain",
+        "hurt",
+        "injury",
+        "diagnose",
+        "medical"
+      ],
+      "guidance": "Stop the movement if you feel significant pain. Seek advice from a qualified health professional before resuming if pain is severe or persists.",
+      "limitation": "The Eye cannot diagnose injuries or determine the cause of pain.",
+      "references": [
+        "nih"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "provenance": "recorded-analysis",
+  "exercise": "squat",
+  "sourceDescription": "Stationary synthetic Cloud test fixture (negative repetition control)",
+  "analyzedAt": "2026-12-10T06:19:07.635Z",
+  "frames": 30,
+  "framesWithPose": 30,
+  "telemetry": {
+    "schema_version": 1,
+    "exercise": "squat",
+    "pose_engine": "mediapipe",
+    "pose_device": "cpu",
+    "completed_repetitions": 0,
+    "session_duration_seconds": 1.933,
+    "estimated_time_under_tension_seconds": 0.0,
+    "repetitions": [],
+    "repetitions_omitted": 0,
+    "angle_range_degrees": {},
+    "form_score": null,
+    "score_status": "insufficient_data",
+    "scoring_coverage": null,
+    "tracking": {
+      "frames": 30,
+      "tracked_frames": 30,
+      "eligible_frames": 0,
+      "coverage": 1.0,
+      "mean_min_landmark_visibility": 0.866
+    },
+    "tempo_cv": null,
+    "primary_joint_range_cv": null,
+    "form_score_change_points": null,
+    "bilateral_symmetry": null,
+    "heel_movement": null,
+    "form_observations": [],
+    "measurement_limitations": [
+      "Side-view 2D projection. Bilateral symmetry and heel motion are unavailable.",
+      "The heuristic score and any score trend are not clinical or fatigue measures."
+    ]
+  },
+  "report": {
+    "source": "rule_based",
+    "summary": "Your completed squat workout recorded 0 completed repetitions. Analyzed duration was 1.933 seconds.",
+    "positives": [
+      "Tracked joints were available in 100% of analyzed frames."
+    ],
+    "observations": [],
+    "recommendations": [
+      "Start upright with a comfortable stance, feet supported and space to lower and stand without losing balance.",
+      "Bend your hips and knees together as you lower. Stand up smoothly through the same stance."
+    ],
+    "nextFocus": "Squat standing readiness",
+    "comparison": "There is no comparable completed workout with the same source and pose engine/device.",
+    "limitations": [
+      "The standing-readiness rule is specific to the app.",
+      "An incomplete return to standing might not count as a full cycle.",
+      "A form score is unavailable for this workout."
+    ],
+    "references": [
+      {
+        "id": "squat-start",
+        "topic": "Squat standing readiness",
+        "sources": [
+          {
+            "title": "ACE Exercise Library",
+            "url": "https://www.acefitness.org/resources/everyone/exercise-library/"
+          },
+          {
+            "title": "KineticEye workout telemetry and measurement limitations",
+            "url": null
+          }
+        ]
+      },
+      {
+        "id": "squat-control",
+        "topic": "Squat descent and ascent",
+        "sources": [
+          {
+            "title": "ACE Exercise Library",
+            "url": "https://www.acefitness.org/resources/everyone/exercise-library/"
+          },
+          {
+            "title": "KineticEye workout telemetry and measurement limitations",
+            "url": null
+          }
+        ]
+      }
+    ]
+  }
+}
