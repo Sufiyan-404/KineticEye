@@ -26,7 +26,7 @@ function HistoryStatus({history}: {history: History}) {
 function comparisonLabel(group: ReturnType<typeof comparisonGroups>[number]) {
   const source = group.source === "live" ? "Live" : "Recorded";
   const provenance = group.engine && group.device ? `${group.engine} / ${group.device}` : "Engine or device unknown";
-  return `${exerciseName[group.exercise]} · ${source} · ${provenance} · ${group.version ?? "Version unknown"}`;
+  return `${exerciseName[group.exercise]} · ${source} · ${provenance} · ${group.configuration ? group.configuration.slice(0, 8) : "Settings unrecorded"} · ${group.version ?? "Version unknown"}`;
 }
 
 export function DashboardHistory({history, onHistory}: {history: History; onHistory: () => void}) {

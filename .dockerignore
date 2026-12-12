@@ -2,6 +2,8 @@
 .venv
 .venv-*
 venv
+weights
+**/*.pt
 .pytest_cache
 **/__pycache__
 **/*.pyc

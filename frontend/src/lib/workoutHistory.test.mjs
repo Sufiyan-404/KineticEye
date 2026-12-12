@@ -128,8 +128,9 @@ test("Eye context contains bounded relevant telemetry and no invented angle seri
   const context = buildEyeContext(current, [current, ...older, record("different", "squat", yesterday)],
     {goals: ["Improve form"], experience: "beginner"});
   assert.equal(context.recent.length, 5);
-  assert.equal(context.comparison.formScorePoints, null);
-  assert.equal(context.recurringObservations[0].sessions, 5);
+  assert.equal(context.comparison.formScorePoints, 1.2);
+  assert.equal(buildEyeContext(current, [older[0]]).comparison, null);
+  assert.equal(context.recurringObservations[0].sessions, 4);
   assert.deepEqual(context.goals, ["Improve form"]);
   assert.equal(buildEyeContext(current, []).comparison, null);
   assert.equal(buildEyeContext(current, older.slice(1)).comparison.formScorePoints, 1.2);
@@ -166,4 +167,13 @@ test("form and consistency groups isolate source, engine, device and unknown pro
   assert.deepEqual(comparisonGroups(records).map(group => group.records.length), [2,1,1,1,1,1]);
   assert.equal(formGroups(records).length, 6);
   assert.equal(buildEyeContext(records[5], [records[6]]).comparison, null);
+});
+
+test("YOLO measurement configurations isolate analysis trends and Eye comparisons", () => {
+  const current = record("yolo-320", "pushup", timestamp, {pose_engine: "yolo", pose_device: "cpu", pose_config: "a".repeat(24)});
+  const same = record("same", "pushup", yesterday, {pose_engine: "yolo", pose_device: "cpu", pose_config: "a".repeat(24)});
+  const different = record("yolo-640", "pushup", yesterday, {pose_engine: "yolo", pose_device: "cpu", pose_config: "b".repeat(24)});
+  assert.deepEqual(comparisonGroups([current, same, different]).map(group => group.records.length), [2, 1]);
+  assert.equal(buildEyeContext(current, [different]).comparison, null);
+  assert.notEqual(buildEyeContext(current, [same]).comparison, null);
 });

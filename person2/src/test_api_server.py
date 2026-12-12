@@ -866,7 +866,7 @@ def test_http_the_api_description_lists_the_public_endpoints():
     client, _ = make_client()
     description = client.get("/openapi.json").json()
     assert set(description["paths"]) == {
-        "/health", "/analyze-video", "/analysis-progress/{analysis_id}", "/coaching", "/eye/status", "/eye/coach",
+        "/health", "/analyze-video", "/analysis-progress/{analysis_id}", "/coaching", "/eye/status", "/eye/coach", "/pose-engines",
     }
     assert "get" in description["paths"]["/eye/status"]
     assert "post" in description["paths"]["/eye/coach"]

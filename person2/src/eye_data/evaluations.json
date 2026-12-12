@@ -13,7 +13,7 @@
     {"id":"tempo","question":"How can I improve my tempo consistency?","current":{"tempoVariation":0.35},"refs":["general-tempo"]},
     {"id":"degradation","mode":"report","current":{"scoreChangePoints":-5},"expect":["does not establish physiological fatigue"]},
     {"id":"improved","mode":"report","recent":[{"repetitions":4,"score":76}],"expect":["+2","+6 points"]},
-    {"id":"different-score-version","mode":"report","recent":[{"scoringVersion":"form-v2"}],"expect":["incompatible scoring version"],"must_not":["form-score change:"]},
+    {"id":"different-score-version","mode":"report","recent":[{"scoringVersion":"form-v2"}],"expect":["no comparable completed workout"],"must_not":["form-score change:"]},
     {"id":"no-history","question":"How was my last workout?","no_context":true,"expect":["personalized measurements are unavailable"]},
     {"id":"exercise-mismatch","question":"How can I improve my squat technique?","expect":["general squat guidance"],"must_not":["completed repetitions"]},
     {"id":"low-score-cause","question":"Why was my form score lower?","current":{"score":70},"recent":[{"score":88}],"expect":["-18 points","does not show the cause"]},

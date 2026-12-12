@@ -50,7 +50,8 @@ class Workout(StrictModel):
     status: Literal["completed", "partial"]
     scoringVersion: Annotated[str, Field(pattern=r"^form-v[0-9]{1,3}$")] | None = None
     engine: Literal["mediapipe", "yolo"] | None = None
-    device: Literal["cpu", "cuda", "mps", "openvino"] | None = None
+    device: Literal["cpu", "cuda", "cuda:0", "mps", "openvino", "openvino:cpu"] | None = None
+    poseConfig: Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")] | None = None
     repetitions: int = Field(ge=0, le=10000)
     analyzedSeconds: Seconds | None = None
     estimatedTensionSeconds: Seconds | None = None
@@ -172,11 +173,20 @@ def observation_codes(context):
     return codes
 
 
+def comparable_workouts(context):
+    current = context.current
+    return [row for row in context.recent if current.engine and current.device
+            and (current.engine != "yolo" or current.poseConfig)
+            and (row.source, row.engine, row.device, row.poseConfig, row.scoringVersion)
+            == (current.source, current.engine, current.device, current.poseConfig, current.scoringVersion)]
+
+
 def recurring_codes(context):
     if not context:
         return []
-    return sorted({code for row in context.recent for code in row.observations
-                   if sum(code in earlier.observations for earlier in context.recent) >= 2})
+    comparable = comparable_workouts(context)
+    return sorted({code for row in comparable for code in row.observations
+                   if sum(code in earlier.observations for earlier in comparable) >= 2})
 
 
 def retrieve(exercise, codes, query, recurring=(), limit=4):
@@ -195,9 +205,7 @@ def comparison(context):
     if not context or context.current.status != "completed":
         return None
     current = context.current
-    previous = next((row for row in context.recent
-                     if current.engine and current.device and row.source == current.source
-                     and row.engine == current.engine and row.device == current.device), None)
+    previous = next(iter(comparable_workouts(context)), None)
     if previous is None:
         return None
     return {

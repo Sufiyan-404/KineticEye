@@ -5,6 +5,8 @@ __pycache__/
 .venv/
 .venv-*/
 venv/
+/weights/
+*.pt
 
 # Node.js and Vite
 node_modules/

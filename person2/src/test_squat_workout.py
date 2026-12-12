@@ -199,7 +199,7 @@ def test_live_and_recorded_squat_paths_and_frame_id(monkeypatch):
     monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector(poses))
     with TestClient(create_app()) as client:
         with client.websocket_connect("/ws/live?exercise=squat", headers={"Origin": "http://localhost:5173"}) as ws:
-            assert ws.receive_json() == {"type": "ready", "repetitions": 0}
+            assert ws.receive_json() == {"type": "ready", "repetitions": 0, "pose_engine": "mediapipe", "pose_device": "cpu"}
             report = None
             for index in range(len(poses)):
                 ws.send_json({"type": "frame", "id": index + 1})

@@ -71,6 +71,8 @@ from pose_adapter import (
     create_person1_detector,
     pose_data_to_landmarks,
 )
+from pose_engine import (PoseConfig, PoseEngineUnavailable, create_pose_engine, measurement_config,
+                         selected_pose_config)
 from pushup_angle_demo import analyze_landmarks
 from workout_telemetry import WorkoutAnalysis
 from repetition_counter import RepetitionCounter
@@ -307,6 +309,7 @@ class VideoOptions:
     max_frames: int = 3600
     cancelled: Callable[[], bool] | None = None
     exercise: str = "pushup"
+    pose_config: PoseConfig | None = None
 
 
 class VideoCancelled(VideoAnalysisError):
@@ -355,14 +358,14 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
     cancelled = options.cancelled if options else None
     if cancelled and cancelled():
         raise VideoCancelled()
-    tracker = WorkoutAnalysis(options.exercise) if completed is not None else None
-    counter = tracker.counter if tracker else RepetitionCounter()
+    tracker = None
+    counter = RepetitionCounter()
     capture = open_video(video_path)
     detector = None
     rows = []
     frames_with_person = 0
     decoded = 0
-    frame_size = None
+    continuity_key = None
     origin_pts = last_time = None
     decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
@@ -380,13 +383,17 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
 
         init_start = perf_counter()
         try:
-            detector = create_person1_detector(
-                static_image_mode=False,
-                model_complexity=1,
-                smooth_landmarks=True,
-                min_detection_confidence=0.5,
-                min_tracking_confidence=0.5,
-            )
+            if completed is not None:
+                config = options.pose_config or selected_pose_config()
+                detector = create_pose_engine(create_person1_detector, config)
+                tracker = WorkoutAnalysis(options.exercise, detector.name, detector.device, measurement_config(
+                    detector, ("recorded-v1", options.max_edge, options.target_fps)))
+                counter = tracker.counter
+            else:
+                detector = create_person1_detector(
+                    static_image_mode=False, model_complexity=1, smooth_landmarks=True,
+                    min_detection_confidence=.5, min_tracking_confidence=.5,
+                )
         except Person1DetectorError as error:
             raise VideoAnalysisError(str(error)) from error
         init_seconds = perf_counter() - init_start
@@ -418,10 +425,6 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                     counter.update(row["rule_movement_phase"])
                 else:
                     size = frame.shape[:2]
-                    if frame_size is not None and frame_size != size:
-                        tracker.interrupt()
-                    frame_size = size
-                    landmarks = _detect_landmarks(frame, detector)
                     raw_pts = capture.get(cv2.CAP_PROP_POS_MSEC)
                     pts = raw_pts / 1000 if isinstance(raw_pts, (int, float)) else math.nan
                     if origin_pts is None and math.isfinite(pts) and pts >= 0:
@@ -432,8 +435,16 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
                     if not trusted_time:
                         timestamp = nominal if last_time is None else max(nominal, last_time + 1 / source_fps)
                     last_time = timestamp
+                    pose = detector.process(frame, frame_id=frame_number, timestamp=timestamp)
+                    if (pose.engine, pose.device) != (tracker.pose_engine, tracker.pose_device):
+                        raise PoseEngineUnavailable("Pose engine changed. Start a new analysis.")
+                    if continuity_key is not None and continuity_key != pose.continuity_key:
+                        tracker.interrupt()
+                    continuity_key = pose.continuity_key
+                    landmarks = pose.exercise_landmarks()
                     angles, form, posture, _, segment = tracker.update(
-                        landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time)
+                        landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time,
+                        presentation_landmarks=pose.exercise_landmarks(presentation=True))
                     row = (_feature_row(angles, form, frame_number) if options.exercise == "pushup"
                            else {"frame_number": frame_number})
                     person_found = bool(landmarks)

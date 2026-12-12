@@ -369,15 +369,19 @@ def _load_form_feedback(csv_path: str) -> Optional[dict]:
 
 async def run_analysis(pipeline: VideoPipeline, video_path: str,
                        csv_path: str, settings=None, progress=None,
-                       cancelled=None, exercise="pushup") -> AnalysisResponse:
+                       cancelled=None, exercise="pushup", engine=None) -> AnalysisResponse:
     """
     Run the existing, BLOCKING pipeline in a worker thread (so the server can
     keep answering other requests meanwhile) and turn its summary into the
     response. Every failure becomes an ApiError with a safe message.
     """
+    from pose_engine import PoseEngineUnavailable, selected_pose_config
+
     runner = getattr(pipeline, "analyze_recorded", None)
     try:
         if runner is None:
+            if engine == "yolo":
+                raise PoseEngineUnavailable("YOLO is unavailable on this analysis path.")
             if exercise != "pushup":
                 raise ApiError(503, "exercise_unavailable", "Squat analysis is unavailable.")
             summary = await run_in_threadpool(
@@ -387,7 +391,7 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             from video_analysis_demo import VideoOptions
             options = VideoOptions(settings.video_max_edge, settings.video_target_fps,
                                    settings.video_timeout_seconds, settings.video_max_frames,
-                                   cancelled=cancelled, exercise=exercise)
+                                   cancelled=cancelled, exercise=exercise, pose_config=selected_pose_config(engine))
             summary, feedback = await run_in_threadpool(runner, video_path, options, progress)
         return AnalysisResponse(
             frames_processed=int(summary.frames_processed),
@@ -395,6 +399,8 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
             repetitions=int(summary.repetitions),
             analysis_status=ANALYSIS_STATUS_CALIBRATION_PENDING,
             form_feedback=feedback)
+    except PoseEngineUnavailable as error:
+        raise ApiError(503, "pose_engine_unavailable", str(error)) from None
     except ApiError:
         raise
     except pipeline.error_class as error:
@@ -428,6 +434,12 @@ async def run_analysis(pipeline: VideoPipeline, video_path: str,
 router = APIRouter()
 
 
+@router.get("/pose-engines")
+async def pose_engines():
+    from pose_engine import available_pose_engines
+    return JSONResponse(await run_in_threadpool(available_pose_engines), headers={"Cache-Control": "no-store"})
+
+
 @router.get("/health")
 def health() -> dict:
     """Is the server running? Does not load the analysis engine."""
@@ -450,6 +462,7 @@ async def analyze_video(
         pipeline_loader: Callable[[], VideoPipeline] = Depends(
             get_pipeline_loader),
         exercise: Literal["pushup", "squat"] = "pushup",
+        engine: Literal["mediapipe", "yolo"] | None = None,
 ) -> AnalysisResponse:
     """
     Analyse an uploaded push-up video with the existing pipeline.
@@ -501,7 +514,7 @@ async def analyze_video(
                 loop.call_soon_threadsafe(publish, decoded, total)
 
         result = await run_analysis(
-            pipeline, video_path, csv_path, settings, progress, disconnected.is_set, exercise)
+            pipeline, video_path, csv_path, settings, progress, disconnected.is_set, exercise, engine)
         if result.form_feedback and "coaching_signals" in result.form_feedback:
             result.coaching_token = state.coaching.remember(
                 result.frames_processed, result.frames_with_person, result.repetitions,

@@ -263,7 +263,7 @@ def render_coaching(request, context, exercise, query, entries, delta, recurring
         if recurring:
             observations.append("Recurring in saved workouts: " + ", ".join(OBSERVATIONS[code] for code in recurring) + ".")
         if delta is None:
-            compare = "There is no comparable completed workout with the same source and pose engine/device."
+            compare = "There is no comparable completed workout with the same source, pose engine/device, measurement settings and scoring version."
         else:
             compare = f"Repetition change from the most recent comparable workout: {delta['repetitions']:+d}."
             if delta["scorePoints"] is None:
