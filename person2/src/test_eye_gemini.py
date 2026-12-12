@@ -42,7 +42,8 @@ def answer(req, mode="valid"):
 
 
 @pytest.mark.parametrize("model,wants_provider", [
-    ("gemini-3.8-flash", True), ("gemini-3.1-flash-lite", True), ("gemini-unknown", False),
+    ("gemini-3.5-flash-lite", True), ("gemini-3.8-flash", True),
+    ("gemini-3.1-flash-lite", True), ("gemini-unknown", False),
 ])
 def test_provider_config_explicit_and_free_tier_confirmation(monkeypatch, model, wants_provider):
     monkeypatch.setenv("KINETICEYE_EYE_PROVIDER", "gemini")
@@ -72,6 +73,7 @@ def test_gemini_consent_origin_minimization_cache_and_deterministic_measurements
         assert set(payload) == {"systemInstruction", "generationConfig", "contents"}
         cfg = payload["generationConfig"]
         assert cfg["maxOutputTokens"] == 384 and cfg["responseMimeType"] == "application/json"
+        assert cfg["thinkingConfig"] == {"thinkingLevel": "minimal"}
         raw = payload["contents"][0]["parts"][0]["text"]
         assert all(value not in raw for value in ("Jordan", "Pat", "22.4", "82", "preferencesId", "fixture-key"))
         envelope = json.loads(raw)
@@ -96,6 +98,46 @@ def test_gemini_consent_origin_minimization_cache_and_deterministic_measurements
     assert len(calls) == 1 and result == cache
     assert result["source"] == "hosted_ai" and result["provider"] == "gemini"
     assert "6 completed repetitions" in result["summary"] and "22.4 seconds" in result["summary"]
+
+
+def test_gemini_model_budgets_and_single_request_override(monkeypatch):
+    monkeypatch.setenv("KINETICEYE_EYE_PROVIDER", "gemini")
+    monkeypatch.setenv("KINETICEYE_AI_ENABLED", "true")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-key")
+    monkeypatch.setenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "true")
+    monkeypatch.delenv("KINETICEYE_GEMINI_MODEL", raising=False)
+    eye = EyeService.from_environment()
+    assert eye.provider.model == "gemini-3.5-flash-lite"
+    assert (eye.minute_requests, eye.minute_tokens, eye.daily_requests, eye.provider.output_tokens) == (
+        10, 30_000, 400, 1024)
+    monkeypatch.setenv("KINETICEYE_AI_DAILY_REQUESTS", "1")
+    assert EyeService.from_environment().daily_requests == 1
+    monkeypatch.delenv("KINETICEYE_AI_DAILY_REQUESTS")
+    monkeypatch.setenv("KINETICEYE_GEMINI_MODEL", "gemini-3.8-flash")
+    eye = EyeService.from_environment()
+    assert (eye.minute_requests, eye.daily_requests, eye.daily_tokens, eye.provider.output_tokens) == (
+        5, 20, 120_000, 384)
+    monkeypatch.setenv("KINETICEYE_AI_DAILY_REQUESTS", "400")
+    assert EyeService.from_environment().provider is None
+
+
+def test_gemini_token_window_expires_without_resetting_daily_usage(monkeypatch):
+    clock = 10.0
+    monkeypatch.setattr("the_eye.monotonic", lambda: clock)
+    eye = service(answer)
+
+    async def simulate():
+        nonlocal clock
+        allowed = ("first-cue", "second-cue")
+        assert (await eye.plan({"exercise": "pushup"}, allowed))[1] == "assisted"
+        eye.minute_tokens = eye.spent_tokens
+        assert (await eye.plan({"exercise": "squats"}, allowed))[1] == "quota_exhausted"
+        assert eye.spent_requests == 1
+        clock += 60
+        assert (await eye.plan({"exercise": "squats"}, allowed))[1] == "assisted"
+        assert eye.spent_requests == 2
+
+    asyncio.run(simulate())
 
 
 @pytest.mark.parametrize("mode,status", [(401, "unavailable"), (404, "unavailable"), (429, "quota_exhausted"),

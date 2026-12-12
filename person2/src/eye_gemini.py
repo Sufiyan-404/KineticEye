@@ -6,8 +6,10 @@ import httpx
 
 from eye_context import CuePlan, SYSTEM_INSTRUCTIONS
 
-GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_MODELS = frozenset({GEMINI_MODEL, "gemini-3.1-flash-lite"})
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_THINKING_LEVELS = {GEMINI_MODEL: "minimal", "gemini-3.8-flash": "low",
+                         "gemini-3.1-flash-lite": "minimal"}
+GEMINI_MODELS = frozenset(GEMINI_THINKING_LEVELS)
 GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
@@ -32,7 +34,7 @@ class GeminiProvider:
             "generationConfig": {
                 "candidateCount": 1,
                 "maxOutputTokens": self.output_tokens,
-                "thinkingConfig": {"thinkingLevel": "LOW" if self.model == GEMINI_MODEL else "MINIMAL"},
+                "thinkingConfig": {"thinkingLevel": GEMINI_THINKING_LEVELS[self.model]},
                 "responseMimeType": "application/json",
                 "responseJsonSchema": {
                     "type": "object", "properties": {"first": choice, "second": choice},

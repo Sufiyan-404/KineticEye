@@ -80,3 +80,7 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 ## Audit transport guards
 
 Recorded uploads enforce the configured per-file limit and an aggregate body allowance for multipart overhead before parsing finishes, including when Content-Length is unavailable. Live WebSocket JPEG dimensions are checked before decoding. Tagged frame IDs must increase within a session and restart after reset. Legacy untagged frames remain supported.
+
+## Optional local pose engines
+
+`GET /pose-engines` lists MediaPipe and any configured experimental YOLO profile passing local prerequisites. Both `POST /analyze-video` and `/ws/live` accept the optional `engine=mediapipe|yolo` query parameter. The website defaults to MediaPipe. The WebSocket ready and analysis messages report actual `pose_engine` and `pose_device`. Recorded and finalized workout telemetry includes those fields and `pose_config` for comparison provenance. Initialization failure can return a safe 503 or a WebSocket error. On a fatal live engine failure the server ends the session without switching engines mid-workout. [Engine setup and measurements](YOLO_POSE.md)

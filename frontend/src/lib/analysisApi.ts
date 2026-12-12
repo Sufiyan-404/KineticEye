@@ -2,6 +2,8 @@ import type { MovementQuality } from "./measurementQuality";
 import type { AngleTimeline } from "./angleTimeline";
 import { uploadFailureMessage } from "./serviceState";
 
+export type PoseEngineId = "mediapipe" | "yolo";
+
 export type Exercise = "pushup" | "squat";
 
 export interface WorkoutTelemetry {
@@ -9,6 +11,7 @@ export interface WorkoutTelemetry {
   exercise: Exercise;
   pose_engine?: string | null;
   pose_device?: string | null;
+  pose_config?: string | null;
   measurement_limitations?: string[];
   completed_repetitions: number;
   session_duration_seconds: number | null;
@@ -83,7 +86,7 @@ function serverError(payload: unknown, message: string) {
 }
 
 export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (message: string) => void,
-  exercise: Exercise = "pushup"): Promise<AnalysisResult> {
+  exercise: Exercise = "pushup", engine: PoseEngineId = "mediapipe"): Promise<AnalysisResult> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new DOMException("Analysis cancelled", "AbortError"));
@@ -125,7 +128,7 @@ export function analyzeVideo(file: File, signal: AbortSignal, onProgress: (messa
       }
     };
 
-    xhr.open("POST", `${API_BASE}/analyze-video${exercise === "squat" ? "?exercise=squat" : ""}`);
+    xhr.open("POST", `${API_BASE}/analyze-video?${new URLSearchParams({exercise, engine})}`);
     xhr.responseType = "json";
     xhr.timeout = 360_000;
     if (analysisId) xhr.setRequestHeader("X-Analysis-ID", analysisId);

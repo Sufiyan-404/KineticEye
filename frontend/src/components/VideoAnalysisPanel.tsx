@@ -1,7 +1,8 @@
 import { CoachingPanel } from "./CoachingPanel";
 import { useEffect, useRef, useState } from "react";
-import { analyzeVideo, type AnalysisResult, type Exercise } from "../lib/analysisApi";
+import { analyzeVideo, type AnalysisResult, type PoseEngineId, type Exercise } from "../lib/analysisApi";
 
+import { PoseEngineSelector, poseEngineLabel } from "./PoseEngineSelector";
 import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
 import { newWorkoutSession, type SaveWorkout, type WorkoutSession } from "../lib/workoutHistory";
 import { WorkoutSaveStatus } from "./WorkoutSaveStatus";
@@ -179,6 +180,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
   saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
+  const [engine, setEngine] = useState<PoseEngineId>("mediapipe");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState("");
@@ -207,7 +209,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
     session.current = attempt;
     attempt.start();
     try {
-      const completed = await analyzeVideo(file, controller.signal, setProgress, exercise);
+      const completed = await analyzeVideo(file, controller.signal, setProgress, exercise, engine);
       if (abort.current !== controller || controller.signal.aborted) return;
       setResult(completed);
       const record = attempt.finishUpload(completed, controller.signal);
@@ -253,6 +255,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
         @media(max-width:700px){.review-analysis .review-form-guide{grid-template-columns:1fr}}
       `}</style>
       <ExerciseSelector exercise={exercise} onChange={onExercise} disabled={loading} />
+      <PoseEngineSelector value={engine} onChange={setEngine} disabled={loading} />
       <div className="review-form-guide">
         <div className="review-form-image"><img src={details.image} alt={`${details.name} reference`} loading="lazy" /><span>{details.name} · side-view reference</span></div>
         <aside><strong>For clearer video analysis</strong><p>Record from the side with the complete body in frame. Keep the camera steady and your joints visible throughout the movement.</p><p>This image illustrates positioning; the analysis uses your uploaded recording, not the reference photo.</p></aside>
@@ -270,6 +273,7 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
       {result && (
         <div className="review-results" aria-live="polite">
           <h2>Workout analysis</h2>
+          <p>{poseEngineLabel(result.form_feedback?.workout?.pose_engine, result.form_feedback?.workout?.pose_device)}</p>
           <div className="review-stats">
             <article><small>FRAMES ANALYZED</small><strong>{result.frames_processed}</strong></article>
             <article><small>PERSON DETECTED</small><strong>{result.frames_with_person}</strong></article>

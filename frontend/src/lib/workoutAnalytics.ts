@@ -27,7 +27,7 @@ export function filterWorkouts(records: WorkoutRecord[], filters: WorkoutFilters
 
 type ComparisonGroup = {
   key: string; exercise: Exercise; version: string | null; source: WorkoutSource;
-  engine: string | null; device: string | null; records: WorkoutRecord[];
+  engine: string | null; device: string | null; configuration: string | null; records: WorkoutRecord[];
 };
 
 export function comparisonGroups(records: WorkoutRecord[]) {
@@ -37,9 +37,10 @@ export function comparisonGroups(records: WorkoutRecord[]) {
     const {telemetry: workout, scoringVersion: version, source} = record;
     const exercise = workout.exercise;
     const engine = workout.pose_engine ?? null, device = workout.pose_device ?? null;
-    const key = version && engine && device
-      ? JSON.stringify([exercise, source, engine, device, version]) : JSON.stringify([record.id]);
-    if (!groups.has(key)) groups.set(key, {key, exercise, version, source, engine, device, records: []});
+    const configuration = workout.pose_config ?? null;
+    const key = version && engine && device && (engine !== "yolo" || configuration)
+      ? JSON.stringify([exercise, source, engine, device, configuration, version]) : JSON.stringify([record.id]);
+    if (!groups.has(key)) groups.set(key, {key, exercise, version, source, engine, device, configuration, records: []});
     groups.get(key)?.records.push(record);
   }
   return [...groups.values()];
@@ -120,14 +121,17 @@ export function buildEyeContext(current: WorkoutRecord, history: WorkoutRecord[]
 }) {
   const workout = current.telemetry;
   const recent = recentEyeWorkouts(current, history);
-  const comparable = current.status === "completed" ? recent.find(record =>
-    Boolean(workout.pose_engine && workout.pose_device) && record.source === current.source &&
-    record.telemetry.pose_engine === workout.pose_engine &&
-    record.telemetry.pose_device === workout.pose_device) : undefined;
+  const compatible = recent.filter(record =>
+    Boolean(workout.pose_engine && workout.pose_device && (workout.pose_engine !== "yolo" || workout.pose_config)) &&
+    record.source === current.source && record.telemetry.pose_engine === workout.pose_engine &&
+    record.telemetry.pose_device === workout.pose_device &&
+    (record.telemetry.pose_config ?? null) === (workout.pose_config ?? null) &&
+    record.scoringVersion === current.scoringVersion);
+  const comparable = current.status === "completed" ? compatible[0] : undefined;
   const scoreMatch = current.scoringVersion && comparable?.scoringVersion === current.scoringVersion;
   const previous = comparable?.telemetry;
   const recurring = new Map<string, number>();
-  for (const record of recent) {
+  for (const record of compatible) {
     for (const observation of new Set(record.telemetry.form_observations.slice(0, 8))) {
       recurring.set(observation.slice(0, 240), (recurring.get(observation.slice(0, 240)) ?? 0) + 1);
     }

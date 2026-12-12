@@ -89,6 +89,7 @@ export function cleanTelemetry(value: unknown, exercise?: Exercise): WorkoutTele
   return {
     schema_version: 1, exercise: data.exercise, completed_repetitions: reps,
     pose_engine: engine, pose_device: device,
+    pose_config: typeof data.pose_config === "string" && /^[a-f0-9]{24}$/.test(data.pose_config) ? data.pose_config : null,
     session_duration_seconds: number(data.session_duration_seconds),
     estimated_time_under_tension_seconds: tension,
     form_score: number(data.form_score, 100),

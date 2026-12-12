@@ -6,6 +6,7 @@ from time import monotonic, perf_counter
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
+from pose_engine import PoseEngineUnavailable, create_pose_engine, measurement_config, selected_pose_config
 from measurement_quality import frame_confidence
 from live_visual_feedback import reference_phase, visual_feedback
 from workout_telemetry import EXERCISES, WorkoutAnalysis
@@ -42,20 +43,20 @@ def jpeg_size(data):
     return None
 
 class Session:
-    def __init__(self, exercise="pushup"):
+    def __init__(self, exercise="pushup", engine=None):
         from pose_adapter import create_person1_detector
-        self.tracker = WorkoutAnalysis(exercise)
+        config = selected_pose_config(engine)
+        self.detector = create_pose_engine(create_person1_detector, config)
+        self.tracker = WorkoutAnalysis(exercise, self.detector.name, self.detector.device,
+                                       measurement_config(self.detector, "live-v1"))
         self.last_snapshot_at = None
         self.frame_index = 0
-        self.frame_size = None
+        self.continuity_key = None
         self.debug_timing = False
-        self.detector = create_person1_detector(static_image_mode=False, model_complexity=1,
-            smooth_landmarks=True, min_detection_confidence=0.5, min_tracking_confidence=0.5)
 
     def process(self, data):
         import cv2
         import numpy as np
-        from pose_adapter import pose_data_to_landmarks
         received_at = monotonic()
         processing_started = perf_counter() if self.debug_timing else None
         dimensions = jpeg_size(data)
@@ -69,36 +70,35 @@ class Session:
         h, w = frame.shape[:2]
         if w > 1280 or h > 720:
             raise ValueError('Frame resolution too large')
-        if self.frame_size is not None and self.frame_size != (w, h):
-            self.tracker.interrupt()
-        self.frame_size = (w, h)
         inference_started = perf_counter()
-        _, pose_data = self.detector.detect_pose(frame, draw=False)
+        pose = self.detector.process(frame, frame_id=self.frame_index, timestamp=received_at)
         inference_ended = perf_counter()
-        logger.debug("Live MediaPipe detector call %.1f ms", (inference_ended - inference_started) * 1000)
-        landmarks = pose_data_to_landmarks(pose_data)
+        if (pose.engine, pose.device) != (self.tracker.pose_engine, self.tracker.pose_device):
+            raise PoseEngineUnavailable("Pose engine changed. Start a new workout.")
+        if self.continuity_key is not None and self.continuity_key != pose.continuity_key:
+            self.tracker.interrupt()
+        self.continuity_key = pose.continuity_key
+        logger.debug("Live %s detector call %.1f ms", pose.engine, (inference_ended - inference_started) * 1000)
+        landmarks = pose.exercise_landmarks()
+        presentation = pose.exercise_landmarks(presentation=True)
         started = perf_counter()
         angles, analysis, posture, readiness, segment = self.tracker.update(
-            landmarks, received_at, self.frame_index, (w, h))
+            landmarks, received_at, self.frame_index, (w, h), presentation_landmarks=presentation)
         self.frame_index += 1
         logger.debug("Live %s validation and angles %.3f ms", self.tracker.exercise, (perf_counter() - started) * 1000)
         phase = analysis["movement_phase"]
-        points = {}
-        for name, xy in pose_data.get('landmarks', {}).items():
-            visibility = pose_data.get('visibility', {}).get(name)
-            if xy is not None and visibility is not None and visibility >= 0.5:
-                points[name] = {'x': int(xy[0]), 'y': int(xy[1])}
-        reply = {'type': 'analysis', 'width': w, 'height': h, 'detected': bool(pose_data.get('pose_detected')),
-                'exercise': self.tracker.exercise,
+        reply = {'type': 'analysis', 'width': w, 'height': h, 'detected': pose.person_detected,
+                'exercise': self.tracker.exercise, 'pose_engine': pose.engine, 'pose_device': pose.device,
+                'pose_confidence_kind': pose.confidence_kind,
                 'repetitions': self.tracker.counter.count, 'phase': str(phase),
                 'posture_status': posture, 'readiness': readiness,
                 'measurement_confidence': frame_confidence(self.tracker.exercise, self.tracker.tracker.side,
-                                                           landmarks, posture, readiness, phase),
+                                                           presentation, posture, readiness, phase),
                 'visual_feedback': visual_feedback(self.tracker, angles, analysis, posture, readiness),
-                'reference_phase': reference_phase(self.tracker, landmarks, phase, posture, readiness),
+                'reference_phase': reference_phase(self.tracker, presentation, phase, posture, readiness),
                 'form_observations': analysis['feedback'] if posture == 'valid_with_observations' else [],
                 'angles': {k: round(float(v), 1) if v is not None else None for k,v in angles.items()},
-                'landmarks': points}
+                'landmarks': pose.overlay_landmarks(feet=self.tracker.exercise == 'squat' and pose.engine == 'mediapipe')}
         if segment is not None or self.last_snapshot_at is None or received_at - self.last_snapshot_at >= 1:
             self.last_snapshot_at = received_at
             reply["workout"] = self.tracker.snapshot(recent=5, include_angles=False)
@@ -112,7 +112,8 @@ class Session:
     def reset(self):
         self.tracker.reset()
         self.frame_index = 0
-        self.frame_size = None
+        self.continuity_key = None
+        self.detector.reset()
         self.last_snapshot_at = None
 
     def close(self):
@@ -127,6 +128,12 @@ async def live(websocket: WebSocket):
         return
     state = websocket.app.state
     exercise = websocket.query_params.get("exercise", "pushup")
+    engine = websocket.query_params.get("engine")
+    if engine not in (None, "mediapipe", "yolo"):
+        await websocket.accept()
+        await websocket.send_json({"type": "error", "message": "Select an available pose engine."})
+        await websocket.close(code=1008)
+        return
     if exercise not in EXERCISES:
         await websocket.accept()
         await websocket.send_json({"type": "error", "message": "Select pushup or squat."})
@@ -141,10 +148,11 @@ async def live(websocket: WebSocket):
     try:
         await websocket.accept()
         initialization_started = perf_counter()
-        session = await run_in_threadpool(Session, exercise)
+        session = await run_in_threadpool(Session, exercise, engine)
         session.debug_timing = websocket.query_params.get("timing") == "1"
         logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
-        await websocket.send_json({'type': 'ready', 'repetitions': 0})
+        await websocket.send_json({'type': 'ready', 'repetitions': 0,
+                                   'pose_engine': session.tracker.pose_engine, 'pose_device': session.tracker.pose_device})
         frame_id = None
         last_tagged_id = 0
         while True:
@@ -169,6 +177,9 @@ async def live(websocket: WebSocket):
                     await websocket.send_json({**result, **metadata})
                 except WebSocketDisconnect:
                     raise
+                except PoseEngineUnavailable as exc:
+                    await websocket.send_json({'type': 'error', 'message': str(exc), 'fatal': True, **metadata})
+                    break
                 except ValueError as exc:
                     session.tracker.series.interrupt()
                     await websocket.send_json({'type':'error','message':str(exc), **metadata})
@@ -195,6 +206,8 @@ async def live(websocket: WebSocket):
                 elif command.get('type') == 'finish':
                     await websocket.send_json({'type': 'finished', 'workout': session.tracker.snapshot()})
                     break
+    except PoseEngineUnavailable as exc:
+        await websocket.send_json({'type': 'error', 'message': str(exc), 'fatal': True})
     except (WebSocketDisconnect, TimeoutError):
         pass
     except Exception:

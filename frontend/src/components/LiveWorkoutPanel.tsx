@@ -6,7 +6,8 @@ import { preparationCameraOpening } from "../lib/preparationCamera";
 import { cameraErrorMessage } from "../lib/serviceState";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { API_BASE, type Exercise, type WorkoutTelemetry } from "../lib/analysisApi";
+import { API_BASE, type Exercise, type PoseEngineId, type WorkoutTelemetry } from "../lib/analysisApi";
+import { PoseEngineSelector, poseEngineLabel } from "./PoseEngineSelector";
 import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
 import { WorkoutMetrics } from "./WorkoutMetrics";
 import { cameraStalled, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches, watchCameraTracks } from "../lib/liveFrame";
@@ -21,6 +22,8 @@ import { useWorkoutSave } from "./useWorkoutHistory";
 
 type Analysis = OverlayPose & {
   type: "analysis";
+  pose_engine?: string;
+  pose_device?: string;
   frame_id?: number;
   detected: boolean;
   repetitions: number;
@@ -49,6 +52,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
   saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
+  const [engine, setEngine] = useState<PoseEngineId>("mediapipe");
   const [workout, setWorkout] = useState<WorkoutTelemetry | null>(null);
   const session = useRef<WorkoutSession | null>(null);
   const latestTelemetry = useRef<WorkoutTelemetry | null>(null);
@@ -228,6 +232,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
       }
       const url = new URL(LIVE_URL, window.location.href);
       if (exercise === "squat") url.searchParams.set("exercise", exercise);
+      url.searchParams.set("engine", engine);
       if (import.meta.env.DEV) url.searchParams.set("timing", "1");
       const ws = new WebSocket(url);
       socket.current = ws;
@@ -283,8 +288,15 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
 
       ws.onmessage = event => {
         if (active.current !== attempt) return;
-        let reply: Analysis | {type: string; message?: string; frame_id?: number; workout?: WorkoutTelemetry};
+        let reply: Analysis | {type: string; message?: string; frame_id?: number; workout?: WorkoutTelemetry; fatal?: boolean;
+          pose_engine?: string; pose_device?: string};
         try { reply = JSON.parse(event.data); } catch { return; }
+        if (reply.type === "error" && "fatal" in reply && reply.fatal) {
+          stop("failed");
+          setAnalysis(null);
+          setError(reply.message || "Pose engine stopped. Start a new session.");
+          return;
+        }
         if (reply.type === "finished" && finishPending.current) {
           const record = session.current?.finish(reply.workout);
           stop();
@@ -307,7 +319,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           lastCameraFrameAt = performance.now();
           session.current?.start();
           pending.current = null;
-          setStatus("Connected · live tracking");
+          setStatus(`Connected · ${poseEngineLabel(reply.pose_engine, reply.pose_device)}`);
           scheduleCapture();
           if (import.meta.env.DEV) {
             console.debug("[KineticEye live] start to backend ready (ms)", performance.now() - startedAt);
@@ -553,6 +565,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     <h1>Analyze your <em>live movement.</em></h1>
     <p className="review-subtitle">When you start a session, sampled camera frames go to the configured local or hosted analysis backend. Get real joint measurements and a live repetition count.</p>
     <ExerciseSelector exercise={exercise} onChange={onExercise} disabled={running} />
+    <PoseEngineSelector value={engine} onChange={setEngine} disabled={running} />
     <div className="live-intro">
       <div className="live-reference">
         <img src={details.image} alt={`${details.name} reference`} loading="lazy" />
@@ -624,7 +637,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         : "Speech is unavailable in this browser. Text coaching is available."}</small>}
     </fieldset>
     <p role="status" className="live-help">{status}</p>
-    {showGhost && <p className="live-help">The illustrative reference appears when the relevant joints and side-view phase are reliable.</p>}
+    {showGhost && <p className="live-help">{engine === "yolo" && exercise === "squat"
+      ? "YOLO squat reference unavailable. The Ghost Trainer needs heel and toe landmarks."
+      : "The illustrative reference appears when the relevant joints and side-view phase are reliable."}</p>}
     {running && analysis && <p role="status" className="live-help">{guidanceText(analysis.guidance, details.joints, details.ready)}</p>}
     {running && analysis?.confidence && <p className="live-help">{confidenceText[analysis.confidence]}</p>}
     {running && (analysis?.observations.length ?? 0) > 0 &&

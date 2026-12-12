@@ -1,0 +1,6 @@
+# Install the PyTorch wheels for the selected platform first. See docs/YOLO_POSE.md.
+-r requirements.txt
+torch==2.9.1
+torchvision==0.24.1
+opencv-python==4.11.0.86
+ultralytics==8.4.231

@@ -89,12 +89,14 @@ def settings_number(name, default, minimum, maximum):
 
 
 class EyeService:
-    def __init__(self, provider=None, *, timeout=8, daily_requests=20, daily_tokens=120_000, minute_requests=5):
+    def __init__(self, provider=None, *, timeout=8, daily_requests=20, daily_tokens=120_000,
+                 minute_requests=5, minute_tokens=1_000_000):
         self.provider = provider
         self.timeout = timeout
         self.daily_requests = daily_requests
         self.daily_tokens = daily_tokens
         self.minute_requests = minute_requests
+        self.minute_tokens = minute_tokens
         self.day = None
         self.spent_requests = 0
         self.spent_tokens = 0
@@ -108,16 +110,26 @@ class EyeService:
         enabled = os.getenv("KINETICEYE_AI_ENABLED", "false").strip().lower() in {"true", "1"}
         # An unset selector retains the previous explicit AI-enabled Groq configuration.
         mode = os.getenv("KINETICEYE_EYE_PROVIDER", "groq").strip().lower()
+        model = os.getenv("KINETICEYE_GEMINI_MODEL", GEMINI_MODEL).strip() if mode == "gemini" else GROQ_MODEL
+        flash_lite = mode == "gemini" and model == GEMINI_MODEL
+        # Gemini overrides may lower these ceilings. Keep legacy Groq override ranges.
+        output_default, output_max = (1024, 1024) if flash_lite else (384, 768)
+        daily_default, daily_max = (400, 400) if flash_lite else (20, 20 if mode == "gemini" else 200)
+        tokens_default, tokens_max = (5_000_000, 5_000_000) if flash_lite else (
+            120_000, 120_000 if mode == "gemini" else 1_000_000)
+        rpm_default, rpm_max = (10, 10) if flash_lite else (5, 5 if mode == "gemini" else 20)
+        tpm_max = 30_000 if flash_lite else tokens_max
         try:
             timeout = settings_number("KINETICEYE_AI_TIMEOUT_SECONDS", 8, 2, 15)
-            output_tokens = settings_number("KINETICEYE_AI_OUTPUT_TOKENS", 384, 128, 768)
-            daily_requests = settings_number("KINETICEYE_AI_DAILY_REQUESTS", 20, 0, 200)
-            daily_tokens = settings_number("KINETICEYE_AI_DAILY_TOKENS", 120_000, 0, 1_000_000)
-            minute_requests = settings_number("KINETICEYE_AI_REQUESTS_PER_MINUTE", 5, 0, 20)
+            output_tokens = settings_number("KINETICEYE_AI_OUTPUT_TOKENS", output_default, 128, output_max)
+            daily_requests = settings_number("KINETICEYE_AI_DAILY_REQUESTS", daily_default, 0, daily_max)
+            daily_tokens = settings_number("KINETICEYE_AI_DAILY_TOKENS", tokens_default, 0, tokens_max)
+            minute_requests = settings_number("KINETICEYE_AI_REQUESTS_PER_MINUTE", rpm_default, 0, rpm_max)
+            minute_tokens = settings_number("KINETICEYE_AI_TOKENS_PER_MINUTE", tpm_max, 0, tpm_max)
         except ValueError:
             return cls()
         provider = None
-        if enabled and daily_requests and daily_tokens and minute_requests:
+        if enabled and daily_requests and daily_tokens and minute_requests and minute_tokens:
             if mode == "groq":
                 key = os.getenv("GROQ_API_KEY", "").strip()
                 model = os.getenv("KINETICEYE_AI_MODEL", GROQ_MODEL).strip()
@@ -125,12 +137,11 @@ class EyeService:
                     provider = GroqProvider(key, model, timeout, output_tokens)
             elif mode == "gemini":
                 key = os.getenv("GEMINI_API_KEY", "").strip()
-                model = os.getenv("KINETICEYE_GEMINI_MODEL", GEMINI_MODEL).strip()
                 free_tier = os.getenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "false").strip().lower()
                 if key and model in GEMINI_MODELS and free_tier == "true":
                     provider = GeminiProvider(key, model, timeout, output_tokens)
         return cls(provider, timeout=timeout, daily_requests=daily_requests, daily_tokens=daily_tokens,
-                   minute_requests=minute_requests)
+                   minute_requests=minute_requests, minute_tokens=minute_tokens)
 
     async def plan(self, envelope, allowed):
         encoded = json.dumps(envelope, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
@@ -148,14 +159,15 @@ class EyeService:
         if self.day != day:
             self.day = day
             self.spent_tokens = self.spent_requests = 0
-        while self.minute and self.minute[0] <= now - 60:
+        while self.minute and self.minute[0][0] <= now - 60:
             self.minute.popleft()
         # Charge a conservative input byte estimate, framing and the full output ceiling even on failure.
         reserve = len(encoded) + len(SYSTEM_INSTRUCTIONS.encode()) + 1024 + getattr(self.provider, "output_tokens", 384)
         if (self.spent_requests >= self.daily_requests or self.spent_tokens + reserve > self.daily_tokens
-                or len(self.minute) >= self.minute_requests):
+                or len(self.minute) >= self.minute_requests
+                or sum(cost for _, cost in self.minute) + reserve > self.minute_tokens):
             return None, "quota_exhausted"
-        self.minute.append(now)
+        self.minute.append((now, reserve))
         self.spent_requests += 1
         self.spent_tokens += reserve
         self.busy = True
@@ -302,7 +314,7 @@ def render_coaching(request, context, exercise, query, entries, delta, recurring
         if recurring:
             observations.append("Recurring in saved workouts: " + ", ".join(OBSERVATIONS[code] for code in recurring) + ".")
         if delta is None:
-            compare = "There is no comparable completed workout with the same source and pose engine/device."
+            compare = "There is no comparable completed workout with the same source, pose engine/device, measurement settings and scoring version."
         else:
             compare = f"Repetition change from the most recent comparable workout: {delta['repetitions']:+d}."
             if delta["scorePoints"] is None:

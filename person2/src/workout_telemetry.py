@@ -1,7 +1,8 @@
 """Versioned, bounded, deterministic workout results shared across exercises."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import hashlib
 import json
 from math import isfinite, sqrt
 import os
@@ -69,10 +70,15 @@ class Sample:
 
 
 class WorkoutAnalysis:
-    def __init__(self, exercise):
+    def __init__(self, exercise, pose_engine="mediapipe", pose_device="cpu", pose_config=None):
         self.exercise = exercise
+        self.pose_engine = pose_engine
+        self.pose_device = pose_device
         self.tracker = SquatTracker() if exercise == "squat" else PushupTracker()
         self.score_rules = ScoreRules.from_environment()
+        measurement = [pose_config, asdict(self.tracker.rules), asdict(self.score_rules)]
+        self.pose_config = (hashlib.sha256(json.dumps(measurement, sort_keys=True).encode()).hexdigest()[:24]
+                            if pose_config else None)
         self.counter = self.tracker.counter
         self.reset()
 
@@ -96,7 +102,7 @@ class WorkoutAnalysis:
         self.samples.clear()
         self.series.interrupt()
 
-    def update(self, landmarks, timestamp, frame_index, image_size, *, trusted_time=True):
+    def update(self, landmarks, timestamp, frame_index, image_size, *, trusted_time=True, presentation_landmarks=None):
         result = self.tracker.update(landmarks, timestamp, frame_index, image_size)
         angles, form, posture, _, segment = result
         if self.first_time is None:
@@ -119,8 +125,10 @@ class WorkoutAnalysis:
                     self.angle_ranges[name] = min(low, angle), max(high, angle)
         observations = tuple(form.get("feedback", ())) if posture == "valid_with_observations" else ()
         self.samples.append(Sample(timestamp, angles, form.get("depth_ratio"), observations, eligible))
+        series_visibility = visibility if presentation_landmarks is None else [
+            presentation_landmarks.get(f"{side}_{joint}", {}).get("visibility") for joint in required]
         reliable_series = eligible and all(
-            is_valid_number(value) and value >= RELIABLE_VISIBILITY for value in visibility
+            is_valid_number(value) and value >= RELIABLE_VISIBILITY for value in series_visibility
         )
         self.series.update(timestamp, angles, reliable_series, side, trusted_time=trusted_time)
         if segment is not None:
@@ -214,10 +222,11 @@ class WorkoutAnalysis:
         tracking = self.tracked / self.frames if self.frames else None
         scored_fraction = self.scored / count if count else 0.
         score = (round(self.score_total / self.scored, 1) if self.scored
-                 and scored_fraction >= rules.min_coverage and tracking >= rules.min_coverage else None)
+                 and scored_fraction >= rules.min_coverage and tracking is not None and tracking >= rules.min_coverage else None)
         quality = self.quality.snapshot(count, score)
         result = {
-            "schema_version": 1, "exercise": self.exercise, "pose_engine": "mediapipe", "pose_device": "cpu",
+            "schema_version": 1, "exercise": self.exercise, "pose_engine": self.pose_engine, "pose_device": self.pose_device,
+            "pose_config": self.pose_config,
             "completed_repetitions": count,
             "session_duration_seconds": round(max(0., self.last_time - self.first_time), 3) if self.frames else None,
             "estimated_time_under_tension_seconds": round(self.tension, 3),
@@ -228,7 +237,7 @@ class WorkoutAnalysis:
             "tracking": {"frames": self.frames, "tracked_frames": self.tracked, "eligible_frames": self.eligible,
                          "coverage": round(tracking, 3) if tracking is not None else None,
                          "eligible_coverage": round(self.eligible / self.frames, 3) if self.frames else None,
-                         "mean_min_landmark_visibility": round(self.confidence_total / self.tracked, 3) if self.tracked else None},
+                         "mean_min_landmark_visibility": round(self.confidence_total / self.tracked, 3) if self.tracked and self.pose_engine == "mediapipe" else None},
             "tempo_cv": _cv(self.duration_total, self.duration_squared, count),
             "primary_joint_range_cv": _cv(self.rom_total, self.rom_squared, self.rom_count),
             "form_score_change_points": quality["score_change_points"],
@@ -238,6 +247,9 @@ class WorkoutAnalysis:
             "measurement_limitations": ["Side-view 2D projection. Bilateral symmetry and heel motion are unavailable.",
                                         "The heuristic score and any score trend are not clinical or fatigue measures."],
         }
+        if self.pose_engine == "yolo":
+            result["measurement_limitations"].append(
+                "YOLO COCO keypoint score gates differ from MediaPipe visibility. No foot or depth landmarks are inferred.")
         if include_angles and (series := self.series.snapshot()) is not None:
             result["angle_series"] = series
         return result
