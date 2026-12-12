@@ -129,8 +129,9 @@ def test_strict_groq_contract_and_no_history_transmission_without_consent():
         assert schema["strict"] and schema["schema"]["additionalProperties"] is False
         allowed = schema["schema"]["properties"]["first"]["enum"]
         envelope = json.loads(payload["messages"][1]["content"])
-        assert envelope["telemetry"]["current"]["score"] == 82
-        assert envelope["telemetry"]["current"]["reps"][0]["duration"] == 2.25
+        assert envelope["sessionStatus"] == "completed"
+        assert not {"telemetry", "question", "comparison"}.intersection(envelope)
+        assert "2.25" not in payload["messages"][1]["content"]
         assert "email" not in payload["messages"][1]["content"]
         calls.append(allowed)
         return provider_reply("success", allowed)
@@ -140,7 +141,7 @@ def test_strict_groq_contract_and_no_history_transmission_without_consent():
     payload = evaluation_request({"mode": "report"})
     payload["context"]["current"]["reps"] = [{"number": 1, "duration": 2.25, "lowering": 1.1, "rising": 1.15}]
     with TestClient(app) as client:
-        assert client.get("/eye/status").json() == {"hostedAvailable": True}
+        assert client.get("/eye/status").json() == {"hostedAvailable": True, "provider": "groq"}
         assert client.post("/eye/coach", json=payload, headers=ORIGIN).json()["source"] == "rule_based"
         payload["hostedConsent"] = True
         assert client.post("/eye/coach", json=payload).json()["source"] == "rule_based"

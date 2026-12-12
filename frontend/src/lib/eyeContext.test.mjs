@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {buildEyeRequestContext, previousQuestions} from "./eyeContext.ts";
-import {parseEyeAnswer} from "./eyeResponse.ts";
+import {hasHostedConsent, parseEyeAnswer} from "./eyeResponse.ts";
 import {WorkoutSession} from "./workoutHistory.ts";
 
 function fixture(id, exercise, at, options = {}) {
@@ -50,4 +50,13 @@ test("response parsing accepts rule-based and hosted status and rejects overlong
   assert.throws(() => parseEyeAnswer({...answer, references:[
     {id:"fake", topic:"Fake source", sources:[{title:"Bad", url:"javascript:alert(1)"}]},
   ]}));
+});
+
+test("hosted consent is scoped to the current profile and provider", () => {
+  const consent = {profile: "first-profile", provider: "gemini"};
+  assert.equal(hasHostedConsent(null, "first-profile", "gemini"), false);
+  assert.equal(hasHostedConsent(consent, "first-profile", "gemini"), true);
+  assert.equal(hasHostedConsent(consent, "another-profile", "gemini"), false);
+  assert.equal(hasHostedConsent(consent, "first-profile", "groq"), false);
+  assert.equal(hasHostedConsent(consent, "first-profile", null), false);
 });

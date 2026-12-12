@@ -4,7 +4,12 @@ interface Reference {
   sources: {title: string; url: string | null}[];
 }
 
+export type EyeProvider = "gemini" | "groq";
+export type HostedStatus = "assisted" | "consent_required" | "unavailable" | "quota_exhausted" | "busy";
+
 export interface EyeAnswer {
+  provider?: EyeProvider | null;
+  hostedStatus?: HostedStatus;
   source: "rule_based" | "hosted_ai";
   summary: string;
   positives: string[];
@@ -30,6 +35,9 @@ function reference(value: Reference) {
 export function parseEyeAnswer(input: unknown): EyeAnswer {
   const value = input as Partial<EyeAnswer> | null;
   if (!value || (value.source !== "hosted_ai" && value.source !== "rule_based") ||
+      (value.provider != null && !["gemini", "groq"].includes(value.provider)) ||
+      (value.hostedStatus !== undefined &&
+        !["assisted", "consent_required", "unavailable", "quota_exhausted", "busy"].includes(value.hostedStatus)) ||
       typeof value.summary !== "string" || value.summary.length > 800 ||
       ![value.positives, value.observations, value.recommendations, value.limitations].every(textList) ||
       [value.nextFocus, value.comparison].some(item => item !== null && (typeof item !== "string" || item.length > 800)) ||
@@ -37,4 +45,10 @@ export function parseEyeAnswer(input: unknown): EyeAnswer {
     throw new Error("The Eye returned an unexpected response.");
   }
   return value as EyeAnswer;
+}
+
+export function hasHostedConsent(
+  consent: {profile: string; provider: EyeProvider} | null, profile: string, provider: EyeProvider | null | undefined,
+) {
+  return !!consent && consent.profile === profile && consent.provider === provider;
 }

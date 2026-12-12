@@ -1,4 +1,4 @@
-"""Optional Groq planning over vetted exercise knowledge, with a local fallback."""
+"""Optional hosted cue selection over vetted exercise knowledge, with a local fallback."""
 
 import asyncio
 import hashlib
@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections import OrderedDict, deque
+from contextlib import suppress
 from time import monotonic, time
 from typing import Protocol
 
@@ -16,6 +17,8 @@ from pydantic import ValidationError
 
 from eye_context import (ENTRIES, KB, SYSTEM_INSTRUCTIONS, SYSTEM_VERSION, CuePlan, EyeRequest,
                          comparison, observation_codes, query_scope, recurring_codes, retrieve)
+
+from eye_gemini import GEMINI_MODEL, GEMINI_MODELS, GeminiProvider
 
 router = APIRouter()
 MAX_BODY = 24_000
@@ -37,6 +40,8 @@ class EyeProvider(Protocol):
 
 
 class GroqProvider:
+    name = "groq"
+
     def __init__(self, key, model, timeout, output_tokens, transport=None):
         self.key = key
         self.model = model
@@ -95,13 +100,14 @@ class EyeService:
         self.spent_tokens = 0
         self.minute = deque()
         self.busy = False
+        self.quota_retry_after = 0
         self.cache = OrderedDict()
 
     @classmethod
     def from_environment(cls):
         enabled = os.getenv("KINETICEYE_AI_ENABLED", "false").strip().lower() in {"true", "1"}
-        key = os.getenv("GROQ_API_KEY", "").strip()
-        model = os.getenv("KINETICEYE_AI_MODEL", GROQ_MODEL).strip()
+        # An unset selector retains the previous explicit AI-enabled Groq configuration.
+        mode = os.getenv("KINETICEYE_EYE_PROVIDER", "groq").strip().lower()
         try:
             timeout = settings_number("KINETICEYE_AI_TIMEOUT_SECONDS", 8, 2, 15)
             output_tokens = settings_number("KINETICEYE_AI_OUTPUT_TOKENS", 384, 128, 768)
@@ -111,9 +117,18 @@ class EyeService:
         except ValueError:
             return cls()
         provider = None
-        # Changing the hosted model requires checking schema support and free-only availability.
-        if enabled and key and model == GROQ_MODEL and daily_requests and daily_tokens and minute_requests:
-            provider = GroqProvider(key, model, timeout, output_tokens)
+        if enabled and daily_requests and daily_tokens and minute_requests:
+            if mode == "groq":
+                key = os.getenv("GROQ_API_KEY", "").strip()
+                model = os.getenv("KINETICEYE_AI_MODEL", GROQ_MODEL).strip()
+                if key and model == GROQ_MODEL:
+                    provider = GroqProvider(key, model, timeout, output_tokens)
+            elif mode == "gemini":
+                key = os.getenv("GEMINI_API_KEY", "").strip()
+                model = os.getenv("KINETICEYE_GEMINI_MODEL", GEMINI_MODEL).strip()
+                free_tier = os.getenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "false").strip().lower()
+                if key and model in GEMINI_MODELS and free_tier == "true":
+                    provider = GeminiProvider(key, model, timeout, output_tokens)
         return cls(provider, timeout=timeout, daily_requests=daily_requests, daily_tokens=daily_tokens,
                    minute_requests=minute_requests)
 
@@ -125,8 +140,10 @@ class EyeService:
             self.cache.popitem(last=False)
         if digest in self.cache:
             return self.cache[digest][1]
+        if now < self.quota_retry_after:
+            return None, "quota_exhausted"
         if self.busy:
-            return None
+            return None, "busy"
         day = int(time() // 86400)
         if self.day != day:
             self.day = day
@@ -137,27 +154,37 @@ class EyeService:
         reserve = len(encoded) + len(SYSTEM_INSTRUCTIONS.encode()) + 1024 + getattr(self.provider, "output_tokens", 384)
         if (self.spent_requests >= self.daily_requests or self.spent_tokens + reserve > self.daily_tokens
                 or len(self.minute) >= self.minute_requests):
-            return None
+            return None, "quota_exhausted"
         self.minute.append(now)
         self.spent_requests += 1
         self.spent_tokens += reserve
         self.busy = True
+        status = "unavailable"
+        result = None
         try:
             async with asyncio.timeout(self.timeout):
                 raw = await self.provider.select(envelope, allowed)
             plan = CuePlan.model_validate(raw)
-            result = (plan.first, plan.second)
-            if result[0] == result[1] or any(item not in allowed for item in result):
-                result = None
+            if plan.first != plan.second and all(item in allowed for item in (plan.first, plan.second)):
+                result = (plan.first, plan.second)
+                status = "assisted"
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 429:
+                self.quota_retry_after = monotonic() + 60
+                status = "quota_exhausted"
         except Exception:
-            # Provider errors may carry bodies, endpoints or Authorization headers. Never log those.
-            result = None
+            # Errors can carry request headers, provider responses or connection details.
+            pass
         finally:
             self.busy = False
         if len(self.cache) >= 48:
             self.cache.popitem(last=False)
-        self.cache[digest] = (monotonic() + 120, result)
-        return result
+        self.cache[digest] = (monotonic() + (120 if result else 60), (result, status))
+        return result, status
+
+    @property
+    def provider_name(self):
+        return getattr(self.provider, "name", None)
 
     async def coach(self, request: EyeRequest, hosted_allowed: bool):
         scope, query = query_scope(request)
@@ -183,19 +210,31 @@ class EyeService:
         candidates = retrieve(exercise, codes, query, recurring)
         delta = comparison(context)
         plan = None
-        if self.provider and hosted_allowed and request.hostedConsent:
+        provider_matches = request.hostedProvider == self.provider_name or (
+            request.hostedProvider is None and self.provider_name != "gemini"
+        )
+        hosted_status = "consent_required" if self.provider and not (request.hostedConsent and provider_matches) else "unavailable"
+        if self.provider and hosted_allowed and hosted_status != "consent_required":
+            # Send classifications, not conversation text, history rows or exact measurements.
             envelope = {
                 "policyVersion": SYSTEM_VERSION, "knowledgeVersion": KB["version"],
-                "mode": request.mode, "exercise": exercise, "question": query or None,
-                "telemetry": context.model_dump(exclude_none=True) if context else None,
-                "comparison": delta, "recurringObservations": recurring,
+                "mode": request.mode, "exercise": exercise,
+                "observations": sorted(codes), "recurringObservations": recurring,
+                "tracking": "limited" if "camera" in codes else "available" if context else "unknown",
+                "sessionStatus": context.current.status if context else None,
                 "limitations": measurement_limits(context),
                 "candidateCues": [{key: entry[key] for key in ("id", "topic", "guidance", "limitation")}
                                   for entry in candidates],
             }
-            plan = await self.plan(envelope, tuple(entry["id"] for entry in candidates))
+            if request.preferences:
+                envelope["preferences"] = request.preferences.model_dump(exclude_none=True)
+            if len(json.dumps(envelope, ensure_ascii=True).encode()) <= 8192:
+                plan, hosted_status = await self.plan(envelope, tuple(entry["id"] for entry in candidates))
         chosen = [ENTRIES[key] for key in plan] if plan else candidates[:2]
-        return render_coaching(request, context, exercise, query, chosen, delta, recurring, bool(plan))
+        result = render_coaching(request, context, exercise, query, chosen, delta, recurring, bool(plan))
+        if self.provider:
+            result.update(hostedStatus=hosted_status, provider=self.provider_name)
+        return result
 
 
 def measurement_limits(context):
@@ -306,8 +345,11 @@ def practice_guidance(preferences, recurring):
 
 @router.get("/eye/status")
 async def eye_status(request: Request):
-    return JSONResponse({"hostedAvailable": request.app.state.eye.provider is not None},
-                        headers={"Cache-Control": "no-store"})
+    service = request.app.state.eye
+    status = {"hostedAvailable": service.provider is not None}
+    if service.provider_name:
+        status["provider"] = service.provider_name
+    return JSONResponse(status, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/eye/coach")
@@ -324,5 +366,30 @@ async def eye_coach(request: Request):
         return JSONResponse({"error": "Coaching request is invalid."}, status_code=422, headers=headers)
     origin = request.headers.get("origin")
     # Browser consent is meaningful only for the configured app origins. Origin is not authentication.
-    result = await request.app.state.eye.coach(payload, origin in request.app.state.live_allowed_origins)
+    hosted_allowed = origin in request.app.state.live_allowed_origins
+    service = request.app.state.eye
+    if hosted_allowed and payload.hostedConsent and service.provider:
+        result = await coach_until_disconnect(service, payload, request)
+        if result is None:
+            return JSONResponse({"error": "Coaching was cancelled."}, status_code=499, headers=headers)
+    else:
+        result = await service.coach(payload, hosted_allowed)
     return JSONResponse(result, headers=headers)
+
+
+async def coach_until_disconnect(service, payload, request):
+    async def disconnected():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    coaching = asyncio.create_task(service.coach(payload, True))
+    connection = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait((coaching, connection), return_when=asyncio.FIRST_COMPLETED)
+        return coaching.result() if coaching in done else None
+    finally:
+        for task in (coaching, connection):
+            task.cancel()
+        for task in (coaching, connection):
+            with suppress(asyncio.CancelledError):
+                await task

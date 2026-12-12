@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Exercise } from "../lib/analysisApi";
-import { askEye, type EyeAnswer } from "../lib/eyeApi";
+import { askEye, loadEyeProvider, type EyeAnswer } from "../lib/eyeApi";
 import { buildEyeRequestContext, eyePreferences, previousQuestions } from "../lib/eyeContext";
+import { hasHostedConsent, type EyeProvider } from "../lib/eyeResponse";
 import type { ProfilePreferences } from "../lib/localProfile";
 import { exerciseName } from "../lib/workoutAnalytics";
 import type { WorkoutRecord } from "../lib/workoutHistory";
@@ -21,7 +22,13 @@ export function EyeAnswerCard({answer, title}: {answer: EyeAnswer; title?: strin
   ];
   return <article className="eye-answer">
     {title && <h3>{title}</h3>}
-    <small className="eye-source">{answer.source === "hosted_ai" ? "Hosted AI selected the guidance" : "Rule-based coaching"}</small>
+    <small className="eye-source">{answer.source === "hosted_ai"
+      ? answer.provider === "gemini" ? "Gemini-assisted coaching" : "Hosted AI selected the guidance"
+      : "Rule-based coaching"}</small>
+    {answer.hostedStatus === "quota_exhausted" && <p>Hosted quota exhausted. Showing rule-based guidance.</p>}
+    {answer.hostedStatus === "unavailable" && <p>Hosted provider unavailable. Showing rule-based guidance.</p>}
+    {answer.hostedStatus === "consent_required" && <p>Consent is required for the current hosted provider.</p>}
+    {answer.hostedStatus === "busy" && <p>Hosted provider busy. Showing rule-based guidance.</p>}
     <p>{answer.summary}</p>
     {sections.map(section => section.items.length > 0 && <div key={section.name}>
       <h4>{section.name}</h4><ul>{section.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
@@ -37,9 +44,12 @@ export function EyeAnswerCard({answer, title}: {answer: EyeAnswer; title?: strin
   </article>;
 }
 
-export function EyePanel({records, loading, historyError, onHistory, preferences}: {
-  records: WorkoutRecord[]; loading: boolean; historyError: boolean; onHistory: () => void; preferences: ProfilePreferences;
+export function EyePanel({records, loading, historyError, onHistory, preferences, profile}: {
+  records: WorkoutRecord[]; loading: boolean; historyError: boolean; onHistory: () => void; preferences: ProfilePreferences; profile: string;
 }) {
+  const [provider, setProvider] = useState<EyeProvider | null | undefined>(undefined);
+  const [consentChoice, setConsent] = useState<{profile: string; provider: EyeProvider} | null>(null);
+  const consent = hasHostedConsent(consentChoice, profile, provider);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [exercise, setExercise] = useState<Exercise>("pushup");
   const [draft, setDraft] = useState("");
@@ -51,7 +61,12 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
 
   const selected = selectedId === null ? records[0] : records.find(record => record.id === selectedId);
   useEffect(() => {
+    const controller = new AbortController();
+    void loadEyeProvider(controller.signal)
+      .then(value => { if (!controller.signal.aborted) setProvider(value); })
+      .catch(() => { if (!controller.signal.aborted) setProvider(null); });
     return () => {
+      controller.abort();
       pending.current?.abort();
       pending.current = null;
     };
@@ -87,7 +102,8 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
       const answer = await askEye({mode, exercise: selected?.telemetry.exercise ?? exercise,
         question: text, previous: mode === "chat" ? previousQuestions(messages) : [],
         context: selected ? buildEyeRequestContext(selected, records) : undefined,
-        preferences: eyePreferences(preferences), hostedConsent: false}, controller.signal);
+        preferences: eyePreferences(preferences), hostedConsent: !!provider && consent,
+        hostedProvider: provider ?? undefined}, controller.signal);
       if (pending.current !== controller || controller.signal.aborted) return;
       if (mode === "report") setReport(answer);
       else if (text) {
@@ -131,7 +147,21 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
       {loading && <p role="status">Loading workout history…</p>}
       {historyError && <p role="alert">Workout history is unavailable. General coaching is still available.</p>}
       {!loading && !historyError && !records.length && <p>No saved workouts yet. Ask a general exercise question.</p>}
-      <p>Rule-based coaching · Hosted AI is off.</p>
+      <p>{provider === undefined ? "Rule-based coaching · Checking hosted provider."
+        : !provider ? "Rule-based coaching · Hosted provider unavailable or off."
+        : consent ? "Hosted coaching enabled for this visit." : "Rule-based coaching · Hosted consent not granted."}</p>
+      {provider && <div className="eye-consent">
+        <label><input type="checkbox" checked={consent} onChange={event => {
+          if (!event.target.checked) cancel();
+          setConsent(event.target.checked ? {profile, provider} : null);
+        }} /> Allow {provider === "gemini" ? "Google Gemini" : "Groq"} to select guidance on my next coaching actions</label>
+        <small>The provider receives exercise and form categories, tracking limitations and selected training preferences.
+          Questions, footage and exact measurements stay out of hosted requests. Workout summaries can still be sensitive.</small>
+        {provider === "gemini" && <small>Google's unpaid-services terms may allow submitted content and responses to
+          improve products and be reviewed by humans, subject to region and applicable terms.
+          {" "}<a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">Google data-use terms</a>
+        </small>}
+      </div>}
       <small>Keep names and contact details out of chat.</small>
     </section>
     {waiting && <p role="status">Preparing {waiting === "report" ? "your report" : "a reply"}…{" "}

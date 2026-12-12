@@ -67,9 +67,9 @@ Live analysis adds `visual_feedback` with the anatomical `side` and a map of ava
 
 ## The Eye
 
-- `GET /eye/status` returns `hostedAvailable` without configuration details or secrets.
-- `POST /eye/coach` accepts `mode` (`report` or `chat`), an exercise, a bounded optional telemetry v1 context, and optional `hostedConsent` (default false). Chat requires a question and accepts up to two preceding questions. Reports do not accept questions. Unrecognized request fields return 422. Bodies over 24,000 bytes return 413.
-- Responses contain a summary, positives, observations, recommendations, optional next focus and comparison, measurement limitations, and vetted references. `source` is `rule_based` or `hosted_ai`. The latter indicates model-selected cues. The app renders measured facts in either case. [Configuration, limits, and validation](THE_EYE.md)
+- `GET /eye/status` returns `hostedAvailable` and, when configured, `provider` (`gemini` or `groq`) without keys or account details.
+- `POST /eye/coach` accepts `mode` (`report` or `chat`), an exercise, a bounded optional telemetry v1 context, and optional `hostedConsent` (default false) plus `hostedProvider`. Gemini requires matching provider consent. Chat requires a question and accepts up to two preceding questions. Reports do not accept questions. Unrecognized request fields return 422. Bodies over 24,000 bytes return 413.
+- Responses contain a summary, positives, observations, recommendations, optional next focus and comparison, measurement limitations, and vetted references. `source` is `rule_based` or `hosted_ai`. The latter indicates model-selected cues. Configured hosted requests may return `hostedStatus` as `assisted`, `consent_required`, `unavailable`, `quota_exhausted` or `busy`. The app renders measured facts in either case. [Configuration, limits, and validation](THE_EYE.md)
 
 ## Tracking diagnostics and confidence
 

@@ -1844,7 +1844,7 @@ export default function App() {
       dashboard: <Dashboard navigate={navigate} history={history} profile={active} openWorkout={openWorkout} />,
       analytics: <WorkoutPerformance key={profile} history={history} />,
       library: <Library openAnalysis={openWorkout} />,
-      eye: <EyePanel key={profile} records={history.records} loading={history.loading} historyError={history.error}
+      eye: <EyePanel key={profile} profile={profile} records={history.records} loading={history.loading} historyError={history.error}
         preferences={preferences} onHistory={() => navigate("analytics")} />,
       demo: <DemoPanel onLive={() => navigate("live")} onRecorded={() => navigate("recorded")} />,
       live: <LiveWorkoutPanel cameraDeviceId={liveCameraDeviceId} key={profile + exercise} saveWorkout={history.save}

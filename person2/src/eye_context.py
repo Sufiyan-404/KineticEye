@@ -108,6 +108,7 @@ class EyeRequest(StrictModel):
     previous: list[Text] = Field(default_factory=list, max_length=2)
     context: Context | None = None
     hostedConsent: bool = False
+    hostedProvider: Literal["gemini", "groq"] | None = None
     preferences: Preferences | None = None
 
     @model_validator(mode="after")
