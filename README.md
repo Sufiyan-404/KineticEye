@@ -479,14 +479,11 @@ The backend includes automated tests covering:
 - FastAPI endpoint functionality.
 - Error handling and validation.
 
-To run the tests:
+From the repository root with the backend environment active, run
 
 ```powershell
 python -m pip install pytest
-
-cd person2\src
-
-python -m pytest -q
+python -m pytest -q person2/src
 ```
 
 ### Verified Development Results

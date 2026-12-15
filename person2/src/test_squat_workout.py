@@ -220,7 +220,8 @@ def test_live_and_recorded_squat_paths_and_frame_id(monkeypatch):
     monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector(poses))
     with TestClient(create_app()) as client:
         with client.websocket_connect("/ws/live?exercise=squat", headers={"Origin": "http://localhost:5173"}) as ws:
-            assert ws.receive_json() == {"type": "ready", "repetitions": 0, "pose_engine": "mediapipe", "pose_device": "cpu"}
+            assert ws.receive_json() == {"type": "ready", "repetitions": 0, "supports_finish": True,
+                                         "pose_engine": "mediapipe", "pose_device": "cpu"}
             report = None
             for index in range(len(poses)):
                 ws.send_json({"type": "frame", "id": index + 1})
@@ -240,3 +241,43 @@ def test_live_and_recorded_squat_paths_and_frame_id(monkeypatch):
     assert data["repetitions"] == recorded["completed_repetitions"] == 1
     assert recorded["session_duration_seconds"] == pytest.approx(2.063)
     assert "coaching_token" not in data
+
+
+@pytest.mark.parametrize("interval", [.044, .067, .1])
+@pytest.mark.parametrize("motion,expected", [
+    ("hold", 0), ("rebound", 0), ("stalled_rebound", 0), ("return_to_depth", 0),
+    ("short_reentry", 1), ("continuous_ascent", 1), ("normal", 1), ("incomplete", 0),
+])
+def test_bottom_hold_requires_leaving_depth(interval, motion, expected):
+    top, middle, bottom = [squat(phase) for phase in ("top", "middle", "bottom")]
+    rebound = move_joint(bottom, "hip", (280, 233))
+    n = round(.4 / interval)
+    hold = round(2 / interval)
+    extra = {
+        "hold": [bottom] * hold,
+        "rebound": [rebound] + [bottom] * hold,
+        "stalled_rebound": [rebound] * hold,
+        "return_to_depth": [middle] * n + [bottom] * hold,
+        "short_reentry": [middle] * n + [bottom] * n,
+        "continuous_ascent": [middle] * hold,
+        "normal": [],
+        "incomplete": [],
+    }[motion]
+    poses = [top] * n + [middle] * n + [bottom] * n + extra + [middle] * n
+    if motion != "incomplete":
+        poses += [top] * n
+    tracker, frames = track(poses, times=[i * interval for i in range(len(poses))])
+    assert tracker.counter.count == expected
+    if motion == "stalled_rebound":
+        assert frames[3 * n][1]["movement_phase"] == "BOTTOM"
+
+
+def test_failed_live_initialization_closes_detector(monkeypatch):
+    closed = []
+    detector = Detector([])
+    monkeypatch.setattr(detector, "close", lambda: closed.append(True))
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
+    monkeypatch.setenv("KINETICEYE_SQUAT_RULES", '{"typo": 1}')
+    with pytest.raises(TypeError, match="typo"):
+        live_ws.Session("squat")
+    assert closed == [True]

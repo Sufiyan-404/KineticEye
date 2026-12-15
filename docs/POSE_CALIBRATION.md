@@ -20,6 +20,7 @@ $out = Join-Path $run 'results'
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 $tool = Join-Path $repo 'tools\pose_calibration.py'
 $clips = (Read-Host 'Local folder containing VIDEO 1.mp4 through VIDEO 6.mp4').Trim('"')
+$clips = (Resolve-Path -LiteralPath $clips -ErrorAction Stop).Path
 $videos = @(1..6 | ForEach-Object { Join-Path $clips "VIDEO $_.mp4" })
 foreach ($file in (@($mp,$yp,$pt,$ov,$tool) + $videos)) {
     if (!(Test-Path -LiteralPath $file)) { throw "Missing file or folder $file" }

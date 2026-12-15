@@ -1,6 +1,6 @@
 # KineticEye physical acceptance
 
-Test checkpoint `8e50c498e56373c08b00f312ce3f7f2d613841b7` by the December 15 feature freeze. The developer runs Windows Chrome and triages failures. Teammate 1 records and labels push-ups and squats. Teammate 2 checks the labels independently and runs macOS Chrome. Start with P0 rows on both laptops, then complete P1 before competition use on December 17. Record unrun rows as **Pending**. The release-risk assessment is separate from this checklist.
+Test the published competition candidate. Copy its full SHA from the latest approved publication report and record it with the device, browser and results. The developer runs Windows Chrome and triages failures. Teammate 1 records and labels push-ups and squats. Teammate 2 checks the labels independently and runs macOS Chrome. Start with P0 rows on both laptops, then complete P1 before competition use on December 17. Record unrun rows as **Pending**. The release-risk assessment is separate from this checklist.
 
 | Test | Steps | Expected result | Actual | Pass/fail | Severity if failed |
 | --- | --- | --- | --- | --- | --- |
@@ -32,15 +32,16 @@ Run only with an existing KineticEye checkout. Both sequences stop for local edi
 ### Windows · Warp PowerShell
 
 ```powershell
-Set-Location 'D:\Desktop\KineticEye-Cloud-Verified'
-$expected = '8e50c498e56373c08b00f312ce3f7f2d613841b7'
+Set-Location 'D:\Desktop\KineticEye-Competition' -ErrorAction Stop
+$expected = Read-Host 'Approved competition SHA (40 hex digits)'
+if ($expected -notmatch '^[0-9a-f]{40}$') { throw 'Invalid SHA' }
 $changes = git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Check the checkout or preserve local changes first.' }
-git fetch origin refs/heads/feat/phase-2-integration:refs/remotes/origin/feat/phase-2-integration
+git fetch origin refs/heads/feat/competition-ai-integration:refs/remotes/origin/feat/competition-ai-integration
 if ($LASTEXITCODE -ne 0) { throw 'Fetch failed.' }
-$remote = git rev-parse origin/feat/phase-2-integration
+$remote = git rev-parse origin/feat/competition-ai-integration
 if ($LASTEXITCODE -ne 0 -or $remote -ne $expected) { throw 'Remote is not the reviewed candidate.' }
-git switch feat/phase-2-integration
+git switch feat/competition-ai-integration
 if ($LASTEXITCODE -ne 0) { throw 'Switch failed.' }
 git merge --ff-only $expected
 if ($LASTEXITCODE -ne 0) { throw 'Local branch diverged. Preserve it for review.' }
@@ -56,14 +57,16 @@ Run inside a subshell so an error exits only this command block.
 ```sh
 (
   set -eu
-  expected=8e50c498e56373c08b00f312ce3f7f2d613841b7
+  printf 'Approved competition SHA (40 hex digits) '
+  read -r expected
+  printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{40}$' || exit 1
   changes=$(git status --porcelain)
   test -z "$changes" || { echo "Preserve local changes first."; exit 1; }
-  git fetch origin refs/heads/feat/phase-2-integration:refs/remotes/origin/feat/phase-2-integration
-  test "$(git rev-parse origin/feat/phase-2-integration)" = "$expected" || {
+  git fetch origin refs/heads/feat/competition-ai-integration:refs/remotes/origin/feat/competition-ai-integration
+  test "$(git rev-parse origin/feat/competition-ai-integration)" = "$expected" || {
     echo "Remote is not the reviewed candidate."; exit 1;
   }
-  git switch feat/phase-2-integration
+  git switch feat/competition-ai-integration
   git merge --ff-only "$expected"
   test "$(git rev-parse HEAD)" = "$expected" || {
     echo "Local HEAD is not the reviewed candidate."; exit 1;
@@ -74,20 +77,22 @@ Run inside a subshell so an error exits only this command block.
 
 ## Start Chrome acceptance
 
-Prompt 13 did not change the Python requirements, frontend dependencies, lockfile, Docker image or startup commands. Reuse existing installations. On a new tester machine, install the existing Python requirements and use `pnpm install --frozen-lockfile` in `frontend` while online. Restart both processes after synchronization so The Eye frontend and backend run the same revision. Use the same literal frontend URL throughout to see the same browser storage.
+Reuse existing installations. Check [Mac compatibility](EXHIBITION_ACCEPTANCE.md) first. On a compatible new machine, install the existing Python requirements and use `pnpm install --frozen-lockfile` in `frontend` while online. Restart both processes and reload the browser after synchronization so The Eye frontend and backend run the same revision. Use the same literal frontend URL throughout to see the same browser storage.
 
 Use two **VS Code PowerShell** terminals. These commands use the existing Windows environment and leave hosted providers off.
 
 ```powershell
-Set-Location 'D:\Desktop\KineticEye-Cloud-Verified\person2\src'
+Set-Location 'D:\Desktop\KineticEye-Competition\person2\src'
 $env:KINETICEYE_AI_ENABLED = 'false'
+$env:KINETICEYE_EYE_PROVIDER = 'off'
+$env:KINETICEYE_POSE_ENGINE = 'mediapipe'
 $env:KINETICEYE_COACH_PROVIDER = 'off'
 $env:KINETICEYE_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'
 & 'D:\Desktop\KineticEye-Phase-2\.venv\Scripts\python.exe' -m uvicorn api_server:app --host 127.0.0.1 --port 8000 --ws-max-size 2097152 --ws-max-queue 4
 ```
 
 ```powershell
-Set-Location 'D:\Desktop\KineticEye-Cloud-Verified\frontend'
+Set-Location 'D:\Desktop\KineticEye-Competition\frontend'
 $env:VITE_API_BASE_URL = 'http://127.0.0.1:8000'
 $env:VITE_OFFLINE_DEMO = 'true'
 pnpm dev --host 127.0.0.1 --port 5173 --strictPort
@@ -99,7 +104,7 @@ For macOS, open two Terminal windows in the checkout root. If your existing Pyth
 
 ```sh
 cd person2/src
-KINETICEYE_AI_ENABLED=false KINETICEYE_COACH_PROVIDER=off \
+KINETICEYE_AI_ENABLED=false KINETICEYE_EYE_PROVIDER=off KINETICEYE_COACH_PROVIDER=off KINETICEYE_POSE_ENGINE=mediapipe \
   KINETICEYE_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173 \
   ../../.venv/bin/python -m uvicorn api_server:app --host 127.0.0.1 --port 8000 --ws-max-size 2097152 --ws-max-queue 4
 ```

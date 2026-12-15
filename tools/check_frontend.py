@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -37,22 +39,40 @@ def main():
 
         page.route("http://localhost/**", serve)
         calls = []
+        include_workout = True
         cors = {"access-control-allow-origin": "http://localhost",
                 "access-control-allow-methods": "POST, GET, OPTIONS",
                 "access-control-allow-headers": "content-type, x-analysis-id"}
+
+        def workout(count):
+            return {"schema_version": 1, "exercise": "pushup", "completed_repetitions": count,
+                    "estimated_time_under_tension_seconds": count, "session_duration_seconds": 4,
+                    "pose_engine": "mediapipe", "pose_device": "cpu", "tracking": {"coverage": 1},
+                    "angle_range_degrees": {}, "form_observations": [], "repetitions": [],
+                    "repetitions_omitted": count, "form_score": None, "scoring_coverage": None,
+                    "tempo_cv": None, "primary_joint_range_cv": None, "form_score_change_points": None}
 
         def http(route):
             if route.request.method == "OPTIONS":
                 route.fulfill(status=204, headers=cors)
                 return
-            if route.request.url.endswith("analyze-video"):
+            url = urlsplit(route.request.url)
+            path = url.path.removeprefix(urlsplit(api_base).path)
+            if path == "/pose-engines":
+                data = {"engines": [{"id": "mediapipe", "label": "MediaPipe CPU — stable"}]}
+            elif path == "/analyze-video":
+                assert parse_qs(url.query) == {"exercise": [requested], "engine": ["mediapipe"]}
                 calls.append("upload")
                 assert "x-analysis-id" in route.request.headers
                 data = {"frames_processed": 25, "frames_with_person": 20, "repetitions": 2,
                         "analysis_status": "calibration_pending", "coaching_token": "x" * 32,
+                        "form_feedback": {"summary": [], "recommendations": [], "repetitions": [],
+                                          "workout": workout(2)},
                         "hosted_coaching_enabled": True}
+                if not include_workout:
+                    del data["form_feedback"]["workout"]
             else:
-                assert route.request.url.endswith("coaching")
+                assert path == "/coaching"
                 calls.append("coaching")
                 assert route.request.post_data_json == {"token": "x" * 32, "experience": "regular"}
                 data = {"source": "rule_based", "summary": "KineticEye counted 2 completed push-ups.",
@@ -61,18 +81,30 @@ def main():
 
         page.route(f"{api_base}/**", http)
 
+        legacy = False
+        commands = []
+
         def ws(connection):
+            assert parse_qs(urlsplit(connection.url).query)["engine"] == ["mediapipe"]
             frame_count = 0
             frame_id = None
-            connection.send(json.dumps({"type": "ready", "repetitions": 0}))
+            ready = {"type": "ready", "repetitions": 0}
+            if not legacy:
+                ready.update(supports_finish=True, pose_engine="mediapipe", pose_device="cpu")
+            connection.send(json.dumps(ready))
 
             def receive(message):
                 nonlocal frame_count, frame_id
+                assert not legacy, "No messages should be sent to a legacy server"
                 if isinstance(message, str):
                     command = json.loads(message)
                     if command["type"] == "frame":
                         assert frame_id is None
                         frame_id = command["id"]
+                        return
+                    commands.append(command["type"])
+                    if command["type"] == "finish":
+                        connection.send(json.dumps({"type": "finished", "workout": workout(int(frame_count >= 8))}))
                         return
                     assert command["type"] == "reset"
                     frame_count = 0
@@ -95,13 +127,11 @@ def main():
 
             connection.on_message(receive)
 
-        page.route_web_socket(websocket_url, ws)
+        page.route_web_socket(re.compile("^" + re.escape(websocket_url) + r"(?:\?.*)?$"), ws)
         page.goto("http://localhost/")
         page.get_by_role("button", name="Start your journey").first.click()
-        page.get_by_role("button", name="Sign in", exact=True).click()
-        page.get_by_label("Email address").fill("test@example.invalid")
-        page.get_by_label("Password").fill("test-only")
-        page.get_by_role("button", name="Sign in", exact=True).click()
+        page.get_by_role("button", name="Continue as guest").click()
+        page.get_by_role("button", name="Prepare for a workout").click()
         page.get_by_role("button", name="Start live workout", exact=True).click()
         page.get_by_role("button", name="Start live camera").click()
         counter = page.locator(".live-metrics article").filter(has_text="REPETITIONS").locator("strong")
@@ -110,8 +140,17 @@ def main():
         expect(counter).to_have_text("0")
         page.get_by_role("button", name="Stop camera").click()
         expect(page.get_by_role("button", name="Start live camera")).to_be_visible()
-        print("PASS browser camera capture, JPEG WebSocket messages, repetition display and reset")
+        expect(page.get_by_text("Session snapshot · provisional scoring")).to_be_visible()
+        assert commands == ["reset", "finish"]
+        print("PASS browser camera capture, JPEG WebSocket messages, repetition display, reset and finish")
 
+        legacy = True
+        page.get_by_role("button", name="Start live camera").click()
+        expect(page.get_by_text("This server cannot finalize live workouts.", exact=False)).to_be_visible()
+        assert page.locator(".live-camera video").evaluate("video => video.srcObject === null")
+        print("PASS incompatible live server stopped before transmission")
+
+        requested = "pushup"
         page.get_by_role("button", name="Analyze video", exact=True).filter(visible=True).click()
         page.locator('input[type="file"]').set_input_files({
             "name": "push-ups.mp4", "mimeType": "video/mp4", "buffer": b"mock fixture",
@@ -125,6 +164,21 @@ def main():
         expect(page.get_by_text("KineticEye counted 2 completed push-ups.")).to_be_visible()
         assert calls == ["upload", "coaching"] and not errors, (calls, errors)
         print("PASS browser recorded upload, measured result and opt-in coaching fallback")
+        requested = "squat"
+        page.get_by_role("combobox", name="Exercise").select_option(requested)
+        page.locator('input[type="file"]').set_input_files({
+            "name": "squat.mp4", "mimeType": "video/mp4", "buffer": b"mock fixture",
+        })
+        page.get_by_role("button", name="Run real analysis").click()
+        expect(page.get_by_text("Could not verify the exercise", exact=False)).to_be_visible()
+        expect(page.locator(".review-results")).to_have_count(0)
+        assert calls == ["upload", "coaching", "upload"] and not errors, (calls, errors)
+        include_workout = False
+        page.get_by_role("button", name="Run real analysis").click()
+        expect(page.get_by_text("Could not verify the exercise", exact=False)).to_be_visible()
+        expect(page.locator(".review-results")).to_have_count(0)
+        assert calls == ["upload", "coaching", "upload", "upload"] and not errors, (calls, errors)
+        print("PASS mismatched and missing recorded exercise withheld")
         browser.close()
 
 

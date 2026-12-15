@@ -17,5 +17,6 @@ frontend
 KineticEye_Integrated_Frontend_Ready
 src_backup_before_integration
 *.zip
-*.mp4
-*.avi
+**/*.[mM][pP]4
+**/*.[aA][vV][iI]
+**/*.[mM][oO][vV]

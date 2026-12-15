@@ -74,6 +74,8 @@ def test_full_and_sampled_reps_and_in_memory_report(monkeypatch, tmp_path):
     assert sampled.frames_processed == len(phases) // 2 and sizes[-1] == (320, 640)
     assert sampled_report["repetitions"][0]["end_frame"] == report["repetitions"][0]["end_frame"] == 26
     assert sampled_report["coaching_signals"]["reps"]["depth"] == 1
+    for endpoint in ("start_frame", "end_frame"):
+        assert sampled_report["workout"]["repetitions"][0][endpoint] == sampled_report["repetitions"][0][endpoint]
 
 
 def test_progress_duplicate_capacity_and_release():
@@ -201,3 +203,30 @@ def test_limits_are_safe_and_cleanup_is_preserved(failure, status, code):
         assert not re.search("internal|kineticeye_", response.text)
         assert not paths[0].parent.exists()
         assert not app.state.video_busy
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_completion_checks_cancellation_and_deadline_after_cleanup(monkeypatch, cancelled):
+    from test_pushup_posture import Detector, FRAME
+
+    class Capture:
+        released = False
+        frames = iter([FRAME])
+
+        def get(self, prop):
+            return 15 if prop == cv2.CAP_PROP_FPS else 0
+
+        def read(self):
+            frame = next(self.frames, None)
+            return frame is not None, frame
+
+        def release(self):
+            self.released = True
+
+    capture = Capture()
+    monkeypatch.setattr(video, "open_video", lambda _: capture)
+    monkeypatch.setattr(video, "create_person1_detector", lambda **_: Detector([pose_data({})]))
+    monkeypatch.setattr(video, "monotonic", lambda: 91 if capture.released else 0)
+    options = video.VideoOptions(cancelled=lambda: cancelled and capture.released)
+    with pytest.raises(video.VideoCancelled if cancelled else video.VideoTimeLimit):
+        video.analyze_recorded("synthetic.mp4", options, None)

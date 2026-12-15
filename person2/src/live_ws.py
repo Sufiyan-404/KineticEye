@@ -52,8 +52,15 @@ class Session:
         from pose_adapter import create_person1_detector
         config = selected_pose_config(engine)
         self.detector = create_pose_engine(create_person1_detector, config)
-        self.tracker = WorkoutAnalysis(exercise, self.detector.name, self.detector.device,
-                                       measurement_config(self.detector, "live-v1"))
+        try:
+            self.tracker = WorkoutAnalysis(exercise, self.detector.name, self.detector.device,
+                                           measurement_config(self.detector, "live-v1"))
+        except Exception:
+            try:
+                self.detector.close()
+            except Exception:
+                logger.warning("Detector cleanup failed during live initialization")
+            raise
         self.last_snapshot_at = None
         self.frame_index = 0
         self.continuity_key = None
@@ -156,7 +163,7 @@ async def live(websocket: WebSocket):
         session = await run_in_threadpool(Session, exercise, engine)
         session.debug_timing = websocket.query_params.get("timing") == "1"
         logger.debug("Live session initialization %.1f ms", (perf_counter() - initialization_started) * 1000)
-        await websocket.send_json({'type': 'ready', 'repetitions': 0,
+        await websocket.send_json({'type': 'ready', 'repetitions': 0, 'supports_finish': True,
                                    'pose_engine': session.tracker.pose_engine, 'pose_device': session.tracker.pose_device})
         frame_id = None
         last_tagged_id = 0

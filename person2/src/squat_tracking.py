@@ -187,13 +187,13 @@ class SquatTracker:
         if time - self._start[0] > rules.max_cycle_seconds:
             self._abandon()
             return "INVALID", "positioning", None
+        at_depth = (knee <= rules.bottom_knee and hip <= rules.bottom_hip and drop >= rules.min_hip_drop
+                    and (pose.knee[1] - pose.hip[1]) / anchor.leg <= rules.max_depth_above_knee)
         if self._bottom is None:
             if top and drop <= rules.max_top_drop:
                 self._abandon()
                 return "SHALLOW", "positioning", None
-            bottom = (knee <= rules.bottom_knee and hip <= rules.bottom_hip and drop >= rules.min_hip_drop
-                      and (pose.knee[1] - pose.hip[1]) / anchor.leg <= rules.max_depth_above_knee)
-            if not bottom:
+            if not at_depth:
                 self._held = None
                 return "DESCENT", "active", None
             if self._held is None:
@@ -207,11 +207,14 @@ class SquatTracker:
             return "BOTTOM", "active", None
 
         self._lowest_height = min(self._lowest_height, pose.hip_height)
+        if at_depth:
+            # Re-entry cancels ascent without restarting the original hold clock.
+            self._rise = self._held = None
         if self._rise is None:
             if time - self._bottom > rules.max_bottom_hold:
                 self._abandon()
                 return "INVALID", "positioning", None
-            if pose.hip_height - self._lowest_height >= .045 * anchor.leg:
+            if not at_depth and pose.hip_height - self._lowest_height >= .045 * anchor.leg:
                 self._rise = time
             else:
                 return "BOTTOM", "active", None

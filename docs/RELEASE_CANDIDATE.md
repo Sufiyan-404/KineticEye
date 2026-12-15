@@ -1,6 +1,6 @@
 # Release candidate decision
 
-The December 11, 2026 candidate is `8e50c498e56373c08b00f312ce3f7f2d613841b7` on `feat/phase-2-integration`. It is ready for local Windows and macOS acceptance. Public Render deployment remains on hold. [Open PR #1](https://github.com/Sufiyan-404/KineticEye/pull/1)
+Use the latest approved publication SHA for `feat/competition-ai-integration` on both laptops. [Verify the candidate before testing](PHYSICAL_ACCEPTANCE.md). Public Render deployment remains on hold. [Competition review](https://github.com/Sufiyan-404/KineticEye/pull/2)
 
 | Gate | Status | What closes it |
 | --- | --- | --- |

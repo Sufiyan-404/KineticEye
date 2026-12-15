@@ -318,3 +318,24 @@ def test_standalone_diagnostic_sends_one_synthetic_request(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "Two distinct allowlisted cues validated" in captured.out
     assert "fixture-key" not in captured.out + captured.err
+
+
+def test_short_failure_expires_before_earlier_success(monkeypatch):
+    clock = 0
+    monkeypatch.setattr("the_eye.monotonic", lambda: clock)
+    replies = iter(["valid", "malformed", "valid"])
+    eye = service(lambda request: answer(request, next(replies)))
+
+    def plan(exercise):
+        return asyncio.run(eye.plan({"exercise": exercise}, ("first-cue", "second-cue")))[1]
+
+    assert plan("pushup") == "assisted"
+    clock = 10
+    assert plan("squat") == "unavailable"
+    clock = 69
+    assert plan("squat") == "unavailable"
+    assert eye.spent_requests == 2
+    clock = 71
+    assert plan("pushup") == "assisted"
+    assert plan("squat") == "assisted"
+    assert eye.spent_requests == 3

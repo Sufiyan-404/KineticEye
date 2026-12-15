@@ -1,5 +1,5 @@
 import { demoProfileKey, WorkoutSession, WORKOUT_LIMIT } from "./workoutHistory.ts";
-import { WORKOUT_DB, workoutRepository } from "./workoutRepository.ts";
+import { profileRepository, WORKOUT_DB, workoutRepository } from "./workoutRepository.ts";
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -24,6 +24,8 @@ export async function verifyWorkoutRepository(factory = globalThis.indexedDB) {
   };
   const reloaded = () => workoutRepository(profile, factory);
   try {
+    await profileRepository(factory).save({id: profile, version: 1, name: "Synthetic one"}, true);
+    await profileRepository(factory).save({id: otherProfile, version: 1, name: "Synthetic two"}, true);
     check((await primary.list()).length === 0, "Fresh history should be empty");
     // Concurrent retries share a compound key and must preserve just one snapshot.
     const first = fixture(0);
@@ -41,7 +43,7 @@ export async function verifyWorkoutRepository(factory = globalThis.indexedDB) {
 
     // Seed the legacy envelope and one invalid record through IndexedDB to exercise real reads.
     await new Promise((resolve, reject) => {
-      const open = factory.open(WORKOUT_DB, 1);
+      const open = factory.open(WORKOUT_DB);
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
@@ -59,7 +61,7 @@ export async function verifyWorkoutRepository(factory = globalThis.indexedDB) {
     check((await reloaded().list()).length === 0, "Clearing a profile should persist");
     check((await secondary.list()).length === 1, "Clearing a profile should preserve other profiles");
   } finally {
-    await primary.clear();
-    await secondary.clear();
+    await profileRepository(factory).remove(profile);
+    await profileRepository(factory).remove(otherProfile);
   }
 }

@@ -298,7 +298,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
       ws.onmessage = event => {
         if (active.current !== attempt) return;
         let reply: Analysis | {type: string; message?: string; frame_id?: number; workout?: WorkoutTelemetry; fatal?: boolean;
-          pose_engine?: string; pose_device?: string};
+          pose_engine?: string; pose_device?: string; supports_finish?: boolean};
         try { reply = JSON.parse(event.data); } catch { return; }
         if (reply.type === "error" && "fatal" in reply && reply.fatal) {
           stop("failed");
@@ -324,6 +324,11 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
             latestTelemetry.current = reply.workout;
           }
         } else if (reply.type === "ready") {
+          if (reply.supports_finish !== true) {
+            stop("failed");
+            setError("This server cannot finalize live workouts. Restart both apps on the same version and reload.");
+            return;
+          }
           ready.current = true;
           lastCameraFrameAt = performance.now();
           session.current?.start();

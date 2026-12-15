@@ -4,11 +4,13 @@
 
 ## 1. Get the approved branch in Warp PowerShell
 
-Stop both servers with Ctrl+C first. This fetches the private competition branch and refuses divergence, local edits and the wrong branch. No patch or reinstall is required. The published 17C checkpoint is `05f0d5c3fa0300a879bac87652f53c8c04aee001`. Until 17D is reviewed and published, Git will not supply its orientation fix, visible selector or start notices. On 17C expand **Advanced pose settings**. After a future approval rerun this block and compare the printed SHA with that publication report before testing the new changes.
+Stop both servers with Ctrl+C first. This fetches the private competition branch and refuses divergence, local edits and the wrong branch. No patch or reinstall is required. Use the full SHA from the latest approved publication report. Restart both services and reload the browser together.
 
 ```powershell
 Set-Location -LiteralPath 'D:\Desktop\KineticEye-Competition' -ErrorAction Stop
 $branch = 'feat/competition-ai-integration'
+$expected = Read-Host 'Approved competition SHA (40 hex digits)'
+if ($expected -notmatch '^[0-9a-f]{40}$') { throw 'Invalid SHA' }
 $actual = git branch --show-current
 if ($LASTEXITCODE -or $actual -ne $branch) { throw 'Stop. Check the competition branch.' }
 $dirty = git status --porcelain
@@ -16,8 +18,7 @@ if ($LASTEXITCODE -or $dirty) { throw 'Stop. Preserve local work first.' }
 git fetch origin "refs/heads/$branch"
 if ($LASTEXITCODE) { throw 'Fetch failed' }
 $head = git rev-parse FETCH_HEAD
-git merge-base --is-ancestor 05f0d5c3fa0300a879bac87652f53c8c04aee001 $head
-if ($LASTEXITCODE) { throw 'Unexpected remote history' }
+if ($LASTEXITCODE -or $head -ne $expected) { throw 'Unexpected remote checkpoint' }
 git merge --ff-only $head
 if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $head) { throw 'Stop. Local and remote tips differ.' }
 git log -1 --format='%H %s'
@@ -145,13 +146,16 @@ The enumeration is optional for PyTorch. A GPU entry alone does not establish Ir
 4. **Alignment and feedback.** Test the selected camera, both mirror settings, window resizing and browser zoom. Check wrist, elbow, knee and ankle placement at rest and through slow movements. Look for lag or drift, particularly after occlusion. In Chrome DevTools Console on the Vite dev server, inspect local frame timing and capture-to-overlay age. Record the first ready delay, typical analyzed FPS and stalls over two minutes. Do not equate camera FPS with inference throughput. Enable a local voice, then disable, reset and switch exercises. Check for obsolete or repeated cues. Verify the dashed illustrative Ghost follows phase and hides on uncertain tracking. YOLO squat Ghost must remain unavailable. Test corrective practice with four or more qualifying reps. Check first-two and last-two means and save only by choice.
 5. **History and privacy.** Check My performance totals against your log, engine labels, missing scores, waveform gaps and no duplicate after reload. Switch between two disposable profiles, edit preferences, export JSON privately, then clear and delete only test data. Never clear personal history for rehearsal.
 6. **Offline.** Start A, open Competition demo and load cached results for both exercises. Turn off Wi-Fi while keeping loopback and both servers running. Analyze a local recording and generate rule-based coaching. Stop only the backend. In the loaded frontend choose **Cached demo results**, verify the cached label and describe it as a previous result. A cold offline browser reload without the frontend server is unverified. Restart A and run a fresh clip.
-7. **Restore.** Stop experiments with Ctrl+C, close their terminals and repeat sections 2–3. Keep A running for the exhibition. If the candidate code itself fails after a future publication, stop both servers and use the following local rollback in Warp. Restart both from sections 2–3. The old checkpoint may decode tagged clips sideways. Use a known upright untagged recording.
+7. **Restore.** Stop experiments with Ctrl+C, close their terminals and repeat sections 2–3. Keep A running for the exhibition. If the candidate code itself fails after a future publication, stop both servers and use the following local rollback in Warp. Restart both from sections 2–3. Reload the browser. Verify both live completion and recorded exercise labels before resuming.
 
 ```powershell
 Set-Location -LiteralPath 'D:\Desktop\KineticEye-Competition' -ErrorAction Stop
 $dirty = git status --porcelain
 if ($LASTEXITCODE -or $dirty) { throw 'Preserve local edits before switching' }
-git switch --detach 05f0d5c3fa0300a879bac87652f53c8c04aee001
+$previous = Read-Host 'Previously verified working competition SHA'
+if ($previous -notmatch '^[0-9a-f]{40}$') { throw 'Invalid SHA' }
+git switch --detach $previous
+if ($LASTEXITCODE) { throw 'Rollback failed' }
 git rev-parse HEAD
 ```
 

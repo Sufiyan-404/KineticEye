@@ -20,7 +20,7 @@ The Vite production build and TypeScript check also passed with Node 24.22.3.
 
 | Path | Responsibility and audit finding |
 |---|---|
-| `Dockerfile`, `.dockerignore`, `.gitignore` | Python 3.12.10 Docker runtime, one Uvicorn worker and WebSocket limits. Build and repository rules exclude local credentials, large video inputs and generated files. |
+| `Dockerfile`, `.dockerignore`, `.gitignore` | Python 3.12.10 Docker runtime, one Uvicorn worker and WebSocket limits. Docker ignores MP4, MOV and AVI files recursively regardless of case. Uploads accept MP4 only. Keep all private media outside the checkout, including renamed files and archives. |
 | `requirements.txt` | Runtime pins for FastAPI, Pydantic, Uvicorn, WebSockets, multipart, MediaPipe, OpenCV Contrib, NumPy, protobuf, JAX and JAXlib. Pandas remains bundled from the baseline, though the current feature CSV uses Python's standard `csv` module. HTTPX is explicit for the optional provider. pytest is a verification dependency. |
 | `person1/src/pose_detector.py`, `pose_demo.py` | Reusable class-based MediaPipe detector and standalone camera CLI. The detector converts BGR to RGB and scales normalized coordinates to pixels. |
 | `person2/src/pose_adapter.py`, `pose_detector.py` | The adapter imports Person 1's detector privately and reshapes its output. Person 2's other detector is the legacy MediaPipe-compatible demo path. |
@@ -68,11 +68,11 @@ From the Phase 2 root in **VS Code PowerShell**, use the original ZIP extracted 
 ```powershell
 $baseline = Read-Host "Enter the path to the original KineticEye checkout"
 $clip = Join-Path $PWD "kineticeye-benchmark.mp4"
-python tools/benchmark_recorded.py --repo $baseline --clip $clip --generate-static
-python tools/benchmark_recorded.py --clip $clip
+.\.venv\Scripts\python.exe tools/benchmark_recorded.py --repo $baseline --clip $clip --generate-static
+.\.venv\Scripts\python.exe tools/benchmark_recorded.py --clip $clip
 $env:KINETICEYE_VIDEO_TARGET_FPS = "15"
 $env:KINETICEYE_VIDEO_MAX_EDGE = "640"
-try { python tools/benchmark_recorded.py --clip $clip }
+try { .\.venv\Scripts\python.exe tools/benchmark_recorded.py --clip $clip }
 finally { Remove-Item Env:KINETICEYE_VIDEO_TARGET_FPS, Env:KINETICEYE_VIDEO_MAX_EDGE }
 ```
 
@@ -108,6 +108,8 @@ py -3.12 -m venv .venv
 **Same backend terminal**. Keep hosted coaching off and start Uvicorn on port 8000.
 
 ```powershell
+$env:KINETICEYE_AI_ENABLED = "false"
+$env:KINETICEYE_EYE_PROVIDER = "off"
 $env:KINETICEYE_COACH_PROVIDER = "off"
 .\.venv\Scripts\python.exe -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000
 ```
@@ -131,7 +133,7 @@ Start both Terminal windows at the repository root. Run the backend in the first
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt pytest
 .venv/bin/python -m pytest -q
-KINETICEYE_COACH_PROVIDER=off .venv/bin/python -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000
+KINETICEYE_AI_ENABLED=false KINETICEYE_EYE_PROVIDER=off KINETICEYE_COACH_PROVIDER=off .venv/bin/python -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000
 ```
 
 Run the frontend in the second window.
@@ -160,7 +162,7 @@ Provisional defaults live in `PushupRules`. `KINETICEYE_PUSHUP_RULES` accepts a 
 
 The development console reports time to camera playback, readiness, first overlay, encoding, round trip, overlay age and analyzed FPS. Use the same Windows and macOS camera placement, speed, lighting and build when comparing jitter and fast-motion displacement. The capture cap remains one frame every 67 ms with one in flight. Replies drive capture scheduling to avoid waiting for the next polling tick, and the client skips duplicate decoded frames.
 
-Open `http://localhost:5173`. The sign-in screen is a prototype and uses values only to navigate locally. To replay the browser smoke test with mock network responses, run these commands from the project root in **VS Code PowerShell** after the frontend build.
+Open `http://localhost:5173`. Choose **Continue as guest** on the local profiles screen. To replay the browser smoke test with mock network responses, run these commands from the project root in **VS Code PowerShell** after the frontend build.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install playwright
@@ -177,7 +179,7 @@ Use **Changes** to inspect the pending files in a local checkout, or **Files cha
 ### Render staging after approval
 
 1. Review a separate branch in GitHub Desktop or GitHub. Use the authorized deployment branch and confirm the service’s auto-deploy setting before publishing.
-2. Configure the backend as a Docker Web Service with the repo root as context and `/health` as the health path. Keep the Dockerfile's one-worker setting for its local progress and budgeting state. Set `KINETICEYE_ALLOWED_ORIGINS` to the exact HTTPS staging frontend origin and `KINETICEYE_MAX_UPLOAD_MB=25`. Start with both video speed settings at `0` and the coach provider set to `off`.
+2. Configure the backend as a Docker Web Service with the repo root as context and `/health` as the health path. Keep the Dockerfile's one-worker setting for its local progress and budgeting state. Set `KINETICEYE_ALLOWED_ORIGINS` to the exact HTTPS staging frontend origin and `KINETICEYE_MAX_UPLOAD_MB=25`. Start with both video speed settings at `0` with `KINETICEYE_AI_ENABLED=false`, `KINETICEYE_EYE_PROVIDER=off` and `KINETICEYE_COACH_PROVIDER=off`.
 3. Configure the frontend as a Static Site using root `frontend`, build command `pnpm install --frozen-lockfile && pnpm build`, publish directory `dist`, and `VITE_API_BASE_URL` pointing to the HTTPS staging backend. Rebuild after changing this URL. Live tracking uses WSS automatically for an HTTPS API origin.
 4. Leave hosted coaching off for the zero-budget competition setup. After an authorized deployment, check the health endpoint, upload, live WSS, and rule-based coaching.
 
@@ -192,3 +194,26 @@ Use **Changes** to inspect the pending files in a local checkout, or **Files cha
 ### Verification boundaries
 
 The source archive’s verification recorded 378 backend tests and a browser smoke test with a fake webcam and intercepted API responses. Cloud integration passed 379 backend tests, dependency validation, TypeScript, and the production build. A real-model smoke test on port 8010 verified a stationary WebSocket pose, reset, video upload, and coaching with hosting turned off. Managed Chrome rendered the site and opened the local sign-in screen. The headless Chromium sandbox rejected the scripted browser run. The inherited Vite config-loader warning and Starlette TestClient deprecation warning remain. Physical cameras, varied human motion, Docker build, and Render deployment remain to be checked.
+
+## Verify recording exclusions
+
+Run this Docker BuildKit check from the repository root in Bash. Only the ignore file and synthetic empty fixtures enter the temporary build context. The scratch export must contain the source marker and zero recordings.
+
+```bash
+(
+  set -eu
+  tmp=$(mktemp -d)
+  mkdir -p "$tmp/in/person1/clips" "$tmp/in/person2/src"
+  cp .dockerignore "$tmp/in/"
+  cd "$tmp/in"
+  printf 'FROM scratch\nCOPY . /\n' > Dockerfile
+  for dir in . person1/clips person2/src; do
+    for ext in mp4 MP4 avi Avi mov MOV mOv; do touch "$dir/fixture.$ext"; done
+  done
+  touch person2/src/keep.py
+  docker build -q --output "type=local,dest=$tmp/out" .
+  test -f "$tmp/out/person2/src/keep.py"
+  test -z "$(find "$tmp/out" -name 'fixture.*')"
+  echo "PASS recording exclusions"
+)
+```

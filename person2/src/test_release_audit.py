@@ -81,8 +81,7 @@ def test_tagged_duplicates_and_out_of_order_frames_do_not_update_telemetry(monke
             assert ws.receive_json()["workout"]["tracking"]["frames"] == 2
 
 
-def test_idle_and_connection_capacity_release_detectors(monkeypatch):
-    monkeypatch.setattr(live_ws, "IDLE_SECONDS", .25)
+def test_connection_capacity_releases_detectors(monkeypatch):
     detectors = []
     def create_detector(**_):
         detector = Detector()
@@ -98,10 +97,25 @@ def test_idle_and_connection_capacity_release_detectors(monkeypatch):
                     third.receive_json()
             assert full.value.code == 1013
             for socket in (a, b):
+                socket.send_json({"type": "finish"})
+                assert socket.receive_json()["type"] == "finished"
                 with pytest.raises(WebSocketDisconnect):
                     socket.receive_json()
         assert app.state.active_live_sessions == 0
         assert len(detectors) == 2 and all(detector.closed for detector in detectors)
+
+
+def test_idle_timeout_releases_detector(monkeypatch):
+    monkeypatch.setattr(live_ws, "IDLE_SECONDS", .25)
+    detector = Detector()
+    monkeypatch.setattr(pose_adapter, "create_person1_detector", lambda **_: detector)
+    app = create_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/live", headers=ORIGIN) as ws:
+            assert ws.receive_json()["type"] == "ready"
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+        assert app.state.active_live_sessions == 0 and detector.closed
 
 
 def test_finish_queued_during_inference_closes_once(monkeypatch):

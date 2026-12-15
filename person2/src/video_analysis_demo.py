@@ -500,6 +500,11 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
         finally:
             capture.release()
 
+    # EOF reads and cleanup can outlast the last pre-read check.
+    if cancelled and cancelled():
+        raise VideoCancelled()
+    if monotonic() >= deadline:
+        raise VideoTimeLimit("Video analysis exceeded its processing time limit.")
     if not rows:
         raise VideoAnalysisError(
             f"No frames could be read from {video_path}. "
@@ -512,6 +517,10 @@ def _collect_frames(video_path, *, progress_every=0, options=None, callback=None
             analysis_seconds, monotonic() - started)
     telemetry = tracker.snapshot() if tracker else None
     if telemetry is not None:
+        # Keep completed segments in row coordinates for feedback, publish source indexes.
+        for rep in telemetry["repetitions"]:
+            for endpoint in ("start_frame", "end_frame"):
+                rep[endpoint] = rows[rep[endpoint]]["frame_number"]
         if rotation:
             telemetry["display_rotation_degrees"] = rotation
         if first_ready is None:

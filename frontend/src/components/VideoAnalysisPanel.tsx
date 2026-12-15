@@ -209,6 +209,9 @@ export function VideoAnalysisPanel({ onBack, exercise, onExercise, saveWorkout }
     try {
       const completed = await analyzeVideo(file, controller.signal, setProgress, exercise, engine);
       if (abort.current !== controller || controller.signal.aborted) return;
+      if (completed.form_feedback?.workout?.exercise !== exercise) {
+        throw new Error("Could not verify the exercise. Restart both apps on the same version and analyze the video again.");
+      }
       setResult(completed);
       const record = attempt.finishUpload(completed, controller.signal);
       if (record) void saving.submit(record);

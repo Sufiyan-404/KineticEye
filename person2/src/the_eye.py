@@ -156,8 +156,10 @@ class EyeService:
         encoded = json.dumps(envelope, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
         digest = hashlib.sha256(encoded).digest()
         now = monotonic()
-        while self.cache and next(iter(self.cache.values()))[0] <= now:
-            self.cache.popitem(last=False)
+        # Successes and fallbacks have different TTLs. The cache is bounded to 48 entries.
+        for key, (expiry, _) in list(self.cache.items()):
+            if expiry <= now:
+                del self.cache[key]
         if digest in self.cache:
             cached = self.cache[digest][1]
             if cached[0] is None:
