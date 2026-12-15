@@ -10,7 +10,7 @@ import { API_BASE, type Exercise, type PoseEngineId, type WorkoutTelemetry } fro
 import { PoseEngineSelector, poseEngineLabel } from "./PoseEngineSelector";
 import { ExerciseSelector, exerciseDetails } from "./ExerciseSelector";
 import { WorkoutMetrics } from "./WorkoutMetrics";
-import { cameraStalled, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches, watchCameraTracks } from "../lib/liveFrame";
+import { cameraStalled, CapturePacer, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches, watchCameraTracks } from "../lib/liveFrame";
 
 import { clearOverlay, drawOverlay, type OverlayPose } from "../lib/liveOverlay";
 import { cameraGuidance, guidanceText, StableSignal, strongestCorrection, type Guidance } from "../lib/liveGuidance";
@@ -194,9 +194,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     activeDrill.current = practice;
     const attempt = Symbol();
     const startedAt = performance.now();
-    let sent: {id: number; at: number; width: number; height: number} | null = null;
+    let sent: {id: number; at: number; width: number; height: number; sourceFrames?: number} | null = null;
     let nextId = 0;
     let tagged = false;
+    const pacer = new CapturePacer();
     let previousCapture = -Infinity;
     let previousVideoFrame = -1;
     let lastCameraFrameAt = startedAt;
@@ -244,7 +245,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
       pending.current = performance.now();
       setStatus("Connecting to pose engine…");
 
-      const scheduleCapture = (delay = captureDelay(performance.now(), previousCapture)) => {
+      const scheduleCapture = (delay = captureDelay(performance.now(), previousCapture, pacer.interval)) => {
         clearTimeout(captureTimer.current);
         captureTimer.current = window.setTimeout(captureFrame, delay);
       };
@@ -258,7 +259,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           scheduleCapture(16);
           return;
         }
-        const videoFrame = source.getVideoPlaybackQuality?.().totalVideoFrames || source.currentTime;
+        const quality = source.getVideoPlaybackQuality?.();
+        const sourceFrames = quality && quality.totalVideoFrames - quality.droppedVideoFrames;
+        const videoFrame = sourceFrames || source.currentTime;
         if (videoFrame === previousVideoFrame) {
           scheduleCapture(16);
           return;
@@ -279,12 +282,13 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         frame.toBlob(blob => {
           if (active.current !== attempt || pending.current !== frameStarted || resetPending.current || finishPending.current) return;
           if (!blob || ws.readyState !== WebSocket.OPEN) {
+            pacer.reset();
             pending.current = null;
             scheduleCapture();
             return;
           }
           const id = ++nextId;
-          sent = {id, at: performance.now(), width, height};
+          sent = {id, at: performance.now(), width, height, sourceFrames};
           // Older servers ignore this command and still accept the JPEG.
           ws.send(JSON.stringify({type: "frame", id}));
           ws.send(blob);
@@ -396,8 +400,10 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
               setAnalysis(lastReadout);
             }, overlayLifetime(capturedAt, performance.now()));
           }
+          const overlayDrawnAt = performance.now();
+          if (fresh && report.detected) pacer.observe(capturedAt, sent.sourceFrames, overlayDrawnAt - capturedAt);
+          else pacer.reset();
           if (import.meta.env.DEV) {
-            const overlayDrawnAt = performance.now();
             if (firstAnalysisAt == null) {
               firstAnalysisAt = receivedAt;
               console.debug("[KineticEye live] start to first analysis (ms)", receivedAt - startedAt);
@@ -409,6 +415,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
             analyzedFrames++;
             if (analyzedFrames === 1 || receivedAt - lastMeasurementAt >= 5000) {
               console.debug("[KineticEye live] frame timing", {
+                captureIntervalMs: pacer.interval,
                 captureAndEncodingMs: sent.at - capturedAt,
                 roundTripMs: receivedAt - sent.at,
                 serverInferenceMs: report.server_timing_ms?.inference,
@@ -431,6 +438,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           scheduleCapture();
         } else if (reply.type === "reset") {
           if (!resetPending.current) return;
+          pacer.reset();
           resetPending.current = false;
           session.current = newWorkoutSession(exercise, "live");
           session.current.start();
@@ -450,6 +458,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         } else if (reply.type === "error") {
           if (ready.current && (!sent || resetPending.current ||
               !responseMatches(sent.id, reply.frame_id, tagged))) return;
+          pacer.reset();
           setError(reply.message || "Live analysis error");
           if (!ready.current) stop("failed");
           else {

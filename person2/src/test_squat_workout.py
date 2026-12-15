@@ -155,6 +155,27 @@ def test_squat_depth_override_and_legacy_pushup_timing():
     assert report["repetitions"][0]["angle_range_degrees"]["elbow_angle"] > 40
 
 
+@pytest.mark.parametrize("exercise", ["pushup", "squat"])
+@pytest.mark.parametrize("intervals", [(67,), (44,), (67, 44)])
+def test_live_sampling_cadence_keeps_cycles_and_rejects_interrupted_returns(exercise, intervals):
+    # Keep wall-clock phase length fixed as the number of camera samples changes.
+    cycle = ["top", "middle", "bottom", "middle", "top"]
+    phases = cycle * 5 + ["middle", "bottom", "lost", "top"]
+    poses, times = [], []
+    elapsed = 0
+    for index, phase in enumerate(phases):
+        if phase == "lost":
+            pose = pose_data({})
+        else:
+            pose = squat(phase) if exercise == "squat" else pose_data(plank_points(phase))
+        while elapsed < (index + 1) * 400:
+            poses.append(pose)
+            times.append(elapsed / 1000)
+            elapsed += intervals[((len(times) - 1) // 12) % len(intervals)]
+    tracker, _ = track(poses, times=times, exercise=exercise)
+    assert tracker.counter.count == 5
+
+
 def test_report_bounds_rep_list_and_measures_consistency():
     tracker, _ = track(repetition() * (MAX_REPS + 3))
     report = tracker.snapshot()

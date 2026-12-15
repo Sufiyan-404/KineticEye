@@ -13,11 +13,48 @@ Live webcam analysis uses the existing MediaPipe measurements. The server sends 
 
 Green indicates a measured value within range, yellow a moderate deviation, red a significant deviation, and gray an unrated measurement. The unmeasured side and unsupported joints stay gray. Color does not establish confidence or correctness of the whole rep. Shortest-sweep arcs show the measured push-up elbow and hip, or squat knee and hip. The video and canvas share contain-fit and mirroring, with counter-mirrored labels. Arcs require the reported angle and all three visible points. The system cannot reliably infer heel movement, bilateral symmetry, lighting, true camera distance, or 3D angles.
 
-Framing feedback uses visible required joints close to the image edge, missing required joints, and backend posture or readiness states. A new warning needs 220 ms of consistent evidence and recovery to ready or active needs 380 ms. The live readout updates at most every 250 ms outside repetition and guidance transitions. Rep timing, joint range, tracking coverage, estimated time under tension, and the provisional form score come from workout telemetry v1. An unavailable score remains unavailable.
+Framing feedback uses visible required joints close to the image edge, missing required joints, and backend posture or readiness states. Readiness follows the current fresh server report. The targeted visual correction requires a stable signal for 260 ms. Numeric readouts normally update every 250 ms with immediate updates for count, guidance, confidence, detection or targeted cue changes. Rep timing, joint range, tracking coverage, estimated time under tension, and the provisional form score come from workout telemetry v1. An unavailable score remains unavailable.
 
 Voice coaching is off by default. It uses a system voice marked local by the browser through the Web Speech API. A missing local voice leaves text guidance available. Optionally choose a voice and rate. No microphone is requested. The queue holds one pending cue and prioritizes tracking over corrections, milestones, and readiness. Stop cancels old speech and can announce the final measured rep count. Reset, navigation, and changing exercises cancel old speech. A form cue needs 850 ms of consistent evidence, milestones occur every five reps, and queued cues expire after 3.5 s. The global gap is 1.6 s, duplicate cooldown is 12 s, and ready, tracking, and form cooldowns are 10 s each. These settings live in `VOICE_POLICY`.
 
-The websocket still keeps one JPEG in flight, rejects mismatched frame IDs, and expires the skeleton at 250 ms. The canvas draws against the same frame and does not submit more inference requests. Development timing now includes `overlayDrawMs`, the synchronous canvas draw time. Browser paint, presentation latency, and speech timing still require laptop measurements.
+## Live frame timing
+
+The preview plays independently of the analysis loop. The client samples a new camera frame only after the previous reply, including JPEG encoding in the outstanding work. The image fits within 640 × 480 at its original aspect ratio with JPEG quality 0.68. A matching frame ID, unchanged source dimensions and an age below 250 ms are required for tagged replies to paint. The overlay can lag the moving preview. No frames are interpolated or queued for later analysis.
+
+The initial interval is 67 ms. Over 12 intervals with fresh person detections the client measures the camera frame counter excluding drops and the time from capture through handling the reply. At ≥20 camera FPS and mean cost ≤38 ms it requests a 44 ms interval (about 23 analyses/s). Staying there allows a mean of 44 ms. A slower window drops back to 67 ms. A single cost ≥67 ms, lost detection, stale reply, missing frame counter, recoverable frame error or reset restores the initial pace. A busy backend can always run slower. These budgets control client pacing only. An extra sample still costs another inference and JPEG transfer.
+
+In the Vite development console enable verbose messages and filter for `[KineticEye live] frame timing`. `captureIntervalMs` is the target interval for the next sample. `analyzedFps` averages received analyses since the first response. The timing fields describe individual samples. `serverInferenceMs` is part of `serverProcessingMs`, which is part of `roundTripMs`. The remaining round trip includes scheduling, serialization and transport. `captureToOverlayDrawMs` includes capture, encoding, round trip and synchronous overlay work. It excludes camera sensor delay and display presentation. `overlayDrawMs` measures synchronous canvas drawing and related work. Compare runs on the same device, engine, camera and connection.
+
+### Cloud comparison, 15 December 2026
+
+Chromium, local MediaPipe CPU, Vite development mode, stationary synthetic 640 × 360 camera, 12 replies discarded then 9.5 seconds per condition. The test harness sampled existing timing counters on every reply. Baseline `7efe375` versus adaptive sampling. Times below are median / p95 in milliseconds for the 30 FPS input.
+
+| Measure | Baseline | Adaptive |
+| --- | ---: | ---: |
+| Preview frames/s | 29.99 | 29.99 |
+| Analyzed frames/s | 14.94 | 22.62 |
+| Capture and JPEG | 2.5 / 4.9 | 5.0 / 7.3 |
+| Backend inference | 20.55 / 28.82 | 19.29 / 24.56 |
+| Backend processing | 21.68 / 30.12 | 20.39 / 25.48 |
+| WebSocket round trip | 24.3 / 33.1 | 22.7 / 27.8 |
+| Overlay draw | 0.2 / 0.3 | 0.2 / 0.3 |
+| Capture through draw | 27.3 / 37.0 | 28.1 / 34.0 |
+
+The 15 FPS source averaged 14.94 analyses/s in both runs. The 30 FPS source yielded 142 and 215 ordered draws with zero stationary counts. Numeric readout updates averaged 3.79/s in both runs. These short runs support more frequent sampling on capable devices. They do not establish lower latency, sustained thermal performance or physical tracking accuracy. The dominant measured processing cost was inference. Reducing image detail could affect confidence and eligibility, so image quality and resolution remain unchanged.
+
+## Local offline rehearsal
+
+1. Use [configuration A and the local frontend](EXHIBITION_ACCEPTANCE.md#2-a--stable-backend-in-vs-code-powershell) with installed dependencies, local MediaPipe assets, `KINETICEYE_AI_ENABLED=false`, both coaching providers off and `VITE_OFFLINE_DEMO=true` before Vite starts. The frontend flag skips optional Google Fonts. Keep the same browser origin for stored workouts. Keep the laptop on loopback.
+2. Disconnect external internet while keeping localhost accessible. Reload the local page, open a guest session and test preview, live tracking, an authorized MP4, history, export and The Eye. The backend handles measurements and rule-based reports locally. Available local system voices can speak without a remote service. Ghost and practice still require eligible tracking. Gemini and external reference links need internet. With no provider or a failed provider call expect rule-based guidance and unchanged measurements.
+3. Stop the backend and use **Competition demo → Cached demo results** in the loaded page. Explain that these are bundled earlier results. Local history and camera preparation can remain available, but new analysis and reports require the backend. Restart A and verify a fresh result. The frontend server is required for dependable reloads. A disconnected hosted page cannot perform new pose analysis on its own.
+
+## Physical phone checks
+
+A phone's loopback address points to the phone. A physical mobile test needs an approved secure origin with a reachable HTTPS API, WSS live endpoint and the exact permitted frontend origin. Do not expose the rehearsal backend publicly or bypass certificate checks. If secure access is unavailable, use the laptop and leave phone acceptance pending.
+
+- On Android Chrome and iOS Safari test 320–430 px portrait and rotate to landscape. Tap every destination, including Settings and the demo. Confirm the result cards, upload picker and camera controls stay reachable.
+- Deny camera access, allow it again, switch front/rear when offered, then start live. Check only one camera is active and that stopping releases it. Verify mirror, joint placement, readable angles and no stale skeleton after rotation or tracking loss.
+- Count five controlled push-ups and five squats independently. Verify no extra count on standing elbow bends, an unfinished return or a tracking gap. Compare a recorded clip, saved history and a rule-based report. Log device, camera, actual count, stalls and heat after at least two minutes. Prefer a responsive preview and correct counts over any FPS target.
 
 ## Windows and macOS Chrome acceptance
 

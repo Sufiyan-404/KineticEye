@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cameraStalled, watchCameraTracks, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "./liveFrame.ts";
+import { CapturePacer, cameraStalled, watchCameraTracks, captureDelay, captureSize, overlayLifetime, overlayScale, responseMatches } from "./liveFrame.ts";
 
 test("only the in-flight frame can paint, with fallback for an older server", () => {
   assert.equal(responseMatches(20, 19, true), false);
@@ -66,4 +66,29 @@ test("camera loss releases old attempt listeners and separates source stalls fro
   assert.equal(cameraStalled(9999, 5000, false), false);
   assert.equal(cameraStalled(10000, 5000, true), false);
   assert.equal(cameraStalled(10000, 5000, false), true);
+});
+
+test("fast sampling needs both camera throughput and sustained capture-to-draw headroom", () => {
+  const pacer = new CapturePacer();
+  for (let i = 0; i <= 12; i++) pacer.observe(i * 67, i + 1, 25);
+  assert.equal(pacer.interval, 67);
+  for (let i = 1; i <= 12; i++) pacer.observe((12 + i) * 67, 13 + 2 * i, 49);
+  assert.equal(pacer.interval, 67);
+  for (let i = 1; i <= 12; i++) pacer.observe((24 + i) * 67, 37 + 2 * i, 27);
+  assert.equal(pacer.interval, 44);
+  assert.equal(captureDelay(125, 100, pacer.interval), 19);
+  assert.equal(captureDelay(151, 100, pacer.interval), 0);
+  for (let i = 1; i <= 12; i++) pacer.observe(36 * 67 + i * 46, 61 + Math.ceil(i * 1.4), 46);
+  assert.equal(pacer.interval, 67);
+});
+
+test("a stall, reset or unavailable source counter immediately restores the conservative cap", () => {
+  for (const interrupt of [p => p.reset(), p => p.observe(850, 26, 90),
+    p => p.observe(850, undefined, 25), p => p.observe(850, 1, 25)]) {
+    const pacer = new CapturePacer();
+    for (let i = 0; i <= 12; i++) pacer.observe(i * 67, 1 + 2 * i, 26);
+    assert.equal(pacer.interval, 44);
+    interrupt(pacer);
+    assert.equal(pacer.interval, 67);
+  }
 });

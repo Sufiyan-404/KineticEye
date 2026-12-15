@@ -6,8 +6,48 @@ export function captureSize(width: number, height: number) {
   return {width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale))};
 }
 
-export function captureDelay(now: number, previousCapture: number) {
-  return Math.max(0, FRAME_INTERVAL_MS - (now - previousCapture));
+// Pace only the next capture. The caller still waits for the outstanding reply.
+const FAST_INTERVAL_MS = 44;
+const WINDOW_FRAMES = 12;
+
+export class CapturePacer {
+  interval = FRAME_INTERVAL_MS;
+  private start: {at: number; frames: number} | null = null;
+  private samples = 0;
+  private elapsed = 0;
+
+  reset() {
+    this.interval = FRAME_INTERVAL_MS;
+    this.start = null;
+    this.samples = this.elapsed = 0;
+  }
+
+  observe(capturedAt: number, sourceFrames: number | undefined, costMs: number) {
+    // Fall back immediately on a stall, missing camera counters or discontinuity.
+    if (!sourceFrames || costMs >= FRAME_INTERVAL_MS ||
+        (this.start && (sourceFrames <= this.start.frames || capturedAt <= this.start.at))) {
+      this.reset();
+      return;
+    }
+    if (!this.start) {
+      this.start = {at: capturedAt, frames: sourceFrames};
+      return;
+    }
+    this.elapsed += costMs;
+    if (++this.samples < WINDOW_FRAMES) return;
+
+    const cameraFps = (sourceFrames - this.start.frames) * 1000 / (capturedAt - this.start.at);
+    // Leave headroom to enter fast mode and avoid toggling at the boundary.
+    const budget = this.interval === FAST_INTERVAL_MS ? FAST_INTERVAL_MS : 38;
+    const fast = cameraFps >= 20 && this.elapsed / this.samples <= budget;
+    this.reset();
+    this.start = {at: capturedAt, frames: sourceFrames};
+    if (fast) this.interval = FAST_INTERVAL_MS;
+  }
+}
+
+export function captureDelay(now: number, previousCapture: number, interval = FRAME_INTERVAL_MS) {
+  return Math.max(0, interval - (now - previousCapture));
 }
 
 export function responseMatches(expected: number, received: number | undefined, tagged: boolean) {
