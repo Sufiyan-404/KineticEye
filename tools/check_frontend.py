@@ -26,6 +26,24 @@ def main():
             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
         ])
         page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
+        page.add_init_script("""
+            window.spoken = [];
+            const engine = new EventTarget();
+            const voices = [{name:"Online", voiceURI:"remote", lang:"en-US", localService:false}];
+            engine.getVoices = () => voices;
+            engine.cancel = () => {};
+            engine.speak = u => {
+                if (!u.voice.localService) throw Error("remote speech");
+                spoken.push(u.text);
+                setTimeout(() => u.onend?.(), 50);
+            };
+            window.loadVoice = () => {
+                voices.push({name:"Local", voiceURI:"local", lang:"en-US", localService:true});
+                engine.dispatchEvent(new Event("voiceschanged"));
+            };
+            Object.defineProperty(window, "speechSynthesis", {value:engine});
+            window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+        """)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -52,6 +70,9 @@ def main():
                     "repetitions_omitted": count, "form_score": None, "scoring_coverage": None,
                     "tempo_cv": None, "primary_joint_range_cv": None, "form_score_change_points": None}
 
+        gemini = False
+        experimental = False
+
         def http(route):
             if route.request.method == "OPTIONS":
                 route.fulfill(status=204, headers=cors)
@@ -60,6 +81,11 @@ def main():
             path = url.path.removeprefix(urlsplit(api_base).path)
             if path == "/pose-engines":
                 data = {"engines": [{"id": "mediapipe", "label": "MediaPipe CPU — stable"}]}
+                if experimental:
+                    data["engines"].append({"id": "yolo", "device": "cuda", "label": "YOLO26n-Pose cuda 320"})
+            elif path == "/eye/status":
+                data = ({"hostedAvailable": True, "provider": "gemini", "reason": "configured"} if gemini
+                        else {"hostedAvailable": False, "reason": "missing_key"})
             elif path == "/analyze-video":
                 assert parse_qs(url.query) == {"exercise": [requested], "engine": ["mediapipe"]}
                 calls.append("upload")
@@ -85,7 +111,10 @@ def main():
         commands = []
 
         def ws(connection):
-            assert parse_qs(urlsplit(connection.url).query)["engine"] == ["mediapipe"]
+            query = parse_qs(urlsplit(connection.url).query)
+            assert query["engine"] == ["yolo" if experimental else "mediapipe"]
+            if experimental:
+                assert query["exercise"] == ["squat"]
             frame_count = 0
             frame_id = None
             ready = {"type": "ready", "repetitions": 0}
@@ -104,7 +133,10 @@ def main():
                         return
                     commands.append(command["type"])
                     if command["type"] == "finish":
-                        connection.send(json.dumps({"type": "finished", "workout": workout(int(frame_count >= 8))}))
+                        snapshot = workout(int(frame_count >= 8))
+                        if experimental:
+                            snapshot["exercise"] = "squat"
+                        connection.send(json.dumps({"type": "finished", "workout": snapshot}))
                         return
                     assert command["type"] == "reset"
                     frame_count = 0
@@ -133,7 +165,18 @@ def main():
         page.get_by_role("button", name="Continue as guest").click()
         page.get_by_role("button", name="Prepare for a workout").click()
         page.get_by_role("button", name="Start live workout", exact=True).click()
+        test_voice = page.get_by_role("button", name="Test voice")
+        expect(test_voice).to_be_disabled()
+        expect(page.get_by_text("A local English system voice", exact=False)).to_be_visible()
+        page.evaluate("loadVoice()")
+        expect(test_voice).to_be_enabled()
+        assert page.evaluate("spoken") == []
+        test_voice.click()
+        page.get_by_label("Voice repetition counting").check()
+        expect(page.locator('option[value^="unavailable-"]')).to_have_count(4)
+        assert page.locator('option[value^="unavailable-"]:enabled').count() == 0
         page.get_by_role("button", name="Start live camera").click()
+        expect(page.get_by_text("Connected · MediaPipe · cpu")).to_be_visible()
         counter = page.locator(".live-metrics article").filter(has_text="REPETITIONS").locator("strong")
         expect(counter).to_have_text("1")
         page.get_by_role("button", name="Reset repetitions").click()
@@ -142,6 +185,10 @@ def main():
         expect(page.get_by_role("button", name="Start live camera")).to_be_visible()
         expect(page.get_by_text("Session snapshot · provisional scoring")).to_be_visible()
         assert commands == ["reset", "finish"]
+        assert page.evaluate("spoken") == ["Voice test. One, two.", "1", "Workout complete. You performed 0 repetitions."]
+        page.get_by_role("button", name="Mute all").click()
+        expect(page.get_by_label("Voice repetition counting")).not_to_be_checked()
+        print("PASS delayed local voice, count, stale frame rejection, reset summary and mute")
         print("PASS browser camera capture, JPEG WebSocket messages, repetition display, reset and finish")
 
         legacy = True
@@ -179,6 +226,30 @@ def main():
         expect(page.locator(".review-results")).to_have_count(0)
         assert calls == ["upload", "coaching", "upload", "upload"] and not errors, (calls, errors)
         print("PASS mismatched and missing recorded exercise withheld")
+        eye = page.get_by_role("button", name="The Eye", exact=True).filter(visible=True)
+        eye.click()
+        expect(page.get_by_label("Gemini-assisted coaching")).to_be_disabled()
+        expect(page.get_by_text("Gemini API key missing", exact=False)).to_be_visible()
+        gemini = True
+        legacy = False
+        experimental = True
+        page.get_by_role("button", name="Live workout", exact=True).filter(visible=True).click()
+        page.get_by_role("combobox", name="Exercise").select_option("squat")
+        page.get_by_role("combobox", name="Pose engine").select_option("yolo")
+        expect(page.get_by_label("Voice repetition counting")).not_to_be_checked()
+        page.get_by_label("Voice repetition counting").check()
+        page.get_by_role("button", name="Start live camera").click()
+        expect(page.get_by_text("Fallback connected · MediaPipe · cpu")).to_be_visible()
+        expect(counter).to_have_text("1")
+        page.get_by_role("button", name="Stop camera").click()
+        expect(page.get_by_role("button", name="Start live camera")).to_be_visible()
+        assert page.evaluate("spoken.slice(3)") == ["1", "Workout complete. You performed 1 repetition."]
+        print("PASS exercise change, squat count, actual fallback engine and final summary")
+        eye.click()
+        expect(page.get_by_label("Allow Google Gemini", exact=False)).not_to_be_checked()
+        expect(page.get_by_text("Gemini configured", exact=False)).to_be_visible()
+        assert not errors, errors
+        print("PASS disabled Gemini reason and configured provider without automatic consent")
         browser.close()
 
 

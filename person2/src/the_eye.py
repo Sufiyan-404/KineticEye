@@ -92,6 +92,7 @@ class EyeService:
     def __init__(self, provider=None, *, timeout=8, daily_requests=20, daily_tokens=120_000,
                  minute_requests=5, minute_tokens=1_000_000):
         self.provider = provider
+        self.availability = "configured" if provider else "disabled"
         self.timeout = timeout
         self.daily_requests = daily_requests
         self.daily_tokens = daily_tokens
@@ -129,8 +130,12 @@ class EyeService:
         except ValueError:
             if enabled and mode == "gemini":
                 gemini_logger.info("Gemini configuration result=invalid_application_limits")
+                service = cls()
+                service.availability = "invalid_limits"
+                return service
             return cls()
         provider = None
+        reason = "disabled"
         if enabled and daily_requests and daily_tokens and minute_requests and minute_tokens:
             if mode == "groq":
                 key = os.getenv("GROQ_API_KEY", "").strip()
@@ -141,16 +146,22 @@ class EyeService:
                 key = os.getenv("GEMINI_API_KEY", "")
                 free_tier = os.getenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "false").strip().lower()
                 if free_tier != "true":
+                    reason = "free_tier_unconfirmed"
                     gemini_logger.info("Gemini configuration result=free_tier_unconfirmed")
                 else:
                     try:
                         provider = GeminiProvider(key, model, timeout, output_tokens)
                     except GeminiFailure as error:
+                        reason = "missing_key" if not key else error.reason
                         gemini_logger.info("Gemini configuration result=%s", error.reason)
         elif enabled and mode == "gemini":
             gemini_logger.info("Gemini configuration result=application_budget_rejected")
-        return cls(provider, timeout=timeout, daily_requests=daily_requests, daily_tokens=daily_tokens,
-                   minute_requests=minute_requests, minute_tokens=minute_tokens)
+            reason = "budget_disabled"
+        service = cls(provider, timeout=timeout, daily_requests=daily_requests, daily_tokens=daily_tokens,
+                      minute_requests=minute_requests, minute_tokens=minute_tokens)
+        if not provider:
+            service.availability = reason
+        return service
 
     async def plan(self, envelope, allowed):
         encoded = json.dumps(envelope, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
@@ -190,6 +201,7 @@ class EyeService:
         self.busy = True
         status = "unavailable"
         result = None
+        availability = "unavailable"
         try:
             if isinstance(self.provider, GeminiProvider):
                 raw = await self.provider.select(envelope, allowed, deadline=self.timeout)
@@ -200,16 +212,24 @@ class EyeService:
             if plan.first != plan.second and all(item in allowed for item in (plan.first, plan.second)):
                 result = (plan.first, plan.second)
                 status = "assisted"
+                availability = "verified"
         except (GeminiFailure, httpx.HTTPStatusError) as error:
             status_code = error.http_status if isinstance(error, GeminiFailure) else error.response.status_code
             if status_code == 429:
                 self.quota_retry_after = monotonic() + 60
                 status = "quota_exhausted"
+                availability = "quota"
+            elif isinstance(error, GeminiFailure):
+                if error.reason in {"authentication_rejected", "permission_rejected"}:
+                    availability = error.reason
+                elif error.reason in {"timeout", "connection_error", "dns_error", "tls_error"}:
+                    availability = "network"
         except Exception:
             # Errors can carry request headers, provider responses or connection details.
             pass
         finally:
             self.busy = False
+        self.availability = availability
         if len(self.cache) >= 48:
             self.cache.popitem(last=False)
         self.cache[digest] = (monotonic() + (120 if result else 60), (result, status))
@@ -390,9 +410,11 @@ def practice_guidance(preferences, recurring):
 
 
 @router.get("/eye/status")
-async def eye_status(request: Request):
+async def eye_status(request: Request, details: bool = False):
     service = request.app.state.eye
     status = {"hostedAvailable": service.provider is not None}
+    if details:
+        status["reason"] = service.availability
     if service.provider_name:
         status["provider"] = service.provider_name
     return JSONResponse(status, headers={"Cache-Control": "no-store"})

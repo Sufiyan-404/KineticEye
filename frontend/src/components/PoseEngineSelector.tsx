@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { API_BASE, type PoseEngineId } from "../lib/analysisApi";
 
-type EngineOption = {id: PoseEngineId; label: string};
+type EngineOption = {id: PoseEngineId; label: string; device?: string};
+const devices = {cpu: "CPU", cuda: "CUDA", openvino: "OpenVINO CPU", mps: "MPS (Mac)"};
 
 export function poseEngineLabel(engine?: string | null, device?: string | null) {
   if (!engine || !device) return "Pose engine not reported";
@@ -43,15 +44,20 @@ export function PoseEngineSelector({value, onChange, disabled}: {
     return () => { current = false; clearTimeout(timeout); controller.abort(); };
   }, [retry]);
   const selected = options.find(option => option.id === value);
+  const yolo = options.find(option => option.id === "yolo");
   return <div className="pose-choice">
     <label className="review-exercise-choice">Pose engine
       <select value={selected ? value : ""} disabled={disabled || !selected}
         onChange={event => onChange(event.target.value as PoseEngineId)}>
         {!selected && <option value="">{notice ? "Unavailable" : "Checking engines…"}</option>}
         {options.map(option => <option key={option.id} value={option.id}>{profileLabel(option.label)}</option>)}
+        {Object.entries(devices).map(([id, name]) => id !== yolo?.device && (yolo?.device || !yolo) &&
+          <option key={id} value={"unavailable-" + id} disabled>YOLO26n-Pose {name} · unavailable</option>)}
       </select>
     </label>
-    {selected && <small>{profileLabel(selected.label)} · Choose before starting.</small>}
+    {selected && <small>Requested · {profileLabel(selected.label)} · Choose before starting.</small>}
+    <small>YOLO requires a separate environment, local model and supported device.
+      Restart the backend and reload to change devices. Check the connected engine when starting.</small>
     {notice && <p role="status">{notice} {!selected &&
       <button type="button" disabled={disabled} className="review-back" onClick={() => setRetry(retry + 1)}>Retry</button>}</p>}
   </div>;

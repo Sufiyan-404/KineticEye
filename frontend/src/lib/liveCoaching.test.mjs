@@ -174,7 +174,7 @@ test("unsupported speech stays silent and form corrections require sustained evi
   coordinator.observe("active", 1, correction, 15500);
   assert.equal(fixture.spoken.length, 1);
   coordinator.observe("active", 5, correction, 15500);
-  assert.equal(fixture.spoken.at(-1), "5 repetitions.");
+  assert.equal(fixture.spoken.at(-1), "Good work.");
 });
 
 test("an expired or obsolete cue never speaks after an earlier utterance ends", () => {
@@ -187,4 +187,76 @@ test("an expired or obsolete cue never speaks after an earlier utterance ends", 
   fixture.time(3600);
   callbacks[0]();
   assert.deepEqual(spoken, ["Ready."]);
+});
+
+const counting = () => ({counts: true, feedback: false, encourage: false});
+
+test("only new confirmed totals speak across duplicate frames, rejected attempts and tracking loss", () => {
+  const {queue, spoken, callbacks} = speech();
+  const voice = new WorkoutVoice(queue, counting);
+  for (const [state, count] of [["starting", 0], ["shallow", 0], ["active", 1], ["active", 1],
+    ["lost", 1], ["ready", 1], ["active", 2], ["active", 1], ["active", 2.5], ["active", 3]]) {
+    voice.observe(state, count, null, 0);
+  }
+  assert.deepEqual(spoken, ["1"]);
+  callbacks[0]();
+  callbacks[1]();
+  assert.deepEqual(spoken, ["1", "2", "3"]);
+});
+
+test("reset, restart and exercise replacement isolate old callbacks and restart counting", () => {
+  const {queue, spoken, callbacks} = speech();
+  for (let i = 0; i < 3; i++) {
+    queue.clear();
+    const voice = new WorkoutVoice(queue, counting);
+    voice.observe("active", 1, null, 0);
+    voice.observe("active", 2, null, 0);
+    if (i) callbacks[i - 1]();
+  }
+  assert.deepEqual(spoken, ["1", "1", "1"]);
+  callbacks[2]();
+  assert.equal(spoken.at(-1), "2");
+});
+
+test("muting cancels speech and missed counts do not replay when re-enabled", () => {
+  const f = speech();
+  const settings = counting();
+  const voice = new WorkoutVoice(f.queue, () => settings);
+  voice.observe("active", 1, null, 0);
+  settings.counts = false;
+  f.queue.clear();
+  voice.observe("active", 2, null, 1000);
+  settings.counts = true;
+  voice.observe("active", 2, null, 1100);
+  voice.observe("active", 3, null, 1500);
+  assert.deepEqual(f.spoken, ["1", "3"]);
+  assert.equal(f.cancelled, 1);
+});
+
+test("blocked speech keeps at most three pending numbers and discards expired audio", () => {
+  const f = speech();
+  const voice = new WorkoutVoice(f.queue, counting);
+  for (let n = 1; n <= 7; n++) voice.observe("active", n, null, 0);
+  f.callbacks[0]();
+  assert.deepEqual(f.spoken, ["1", "5"]);
+  f.time(2300);
+  f.callbacks[1]();
+  assert.equal(f.spoken.length, 2);
+});
+
+test("sustained squat feedback gets a turn between numbers and recovery clears tracking cues", () => {
+  const f = speech();
+  const voice = new WorkoutVoice(f.queue, () => ({...counting(), feedback: true}));
+  const observe = (t, state, count) => {
+    f.time(t);
+    voice.observe(state, count, null, t);
+  };
+  observe(0, "active", 1);
+  observe(100, "shallow", 1);
+  observe(1000, "shallow", 1);
+  f.callbacks[0]();
+  assert.match(f.spoken[1], /Return to standing/);
+  observe(1400, "lost", 1);
+  observe(1500, "active", 2);
+  assert.deepEqual(f.spoken.slice(2), ["2"]);
 });

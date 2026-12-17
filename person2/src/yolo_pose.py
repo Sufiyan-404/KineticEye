@@ -62,8 +62,10 @@ def validate_config(config):
     try:
         if config.device in ("cuda", "mps"):
             import torch
-            if config.device == "cuda" and not torch.cuda.is_available():
+            if config.device == "cuda" and (not torch.cuda.is_available() or torch.cuda.device_count() < 1):
                 raise PoseEngineUnavailable("CUDA is unavailable. Select MediaPipe or configure CPU.")
+            if config.half and torch.cuda.get_device_capability(0) < (5, 3):
+                raise PoseEngineUnavailable("CUDA device 0 does not support the requested FP16 mode.")
             if config.device == "mps" and not torch.backends.mps.is_available():
                 raise PoseEngineUnavailable("MPS is unavailable. Select MediaPipe or configure CPU.")
         if config.device == "openvino":
@@ -72,7 +74,7 @@ def validate_config(config):
                 raise PoseEngineUnavailable("OpenVINO CPU is unavailable.")
     except PoseEngineUnavailable:
         raise
-    except (ImportError, OSError, RuntimeError) as error:
+    except (AttributeError, ImportError, OSError, RuntimeError) as error:
         raise PoseEngineUnavailable("The selected YOLO runtime is unavailable.") from error
     return path
 

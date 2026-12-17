@@ -178,8 +178,11 @@ def available_pose_engines():
         config = selected_pose_config()
         if config.engine == "yolo":
             from yolo_pose import validate_config
+            if config.fallback not in ("none", "cpu", "mediapipe"):
+                raise PoseEngineUnavailable("KINETICEYE_POSE_FALLBACK must be none, cpu or mediapipe.")
             validate_config(config)
-            options.append({"id": "yolo", "label": f"YOLO26n-Pose {config.device} {config.image_size} — experimental"})
+            options.append({"id": "yolo", "device": config.device,
+                            "label": f"YOLO26n-Pose {config.device} {config.image_size} — experimental"})
     except PoseEngineUnavailable as error:
         return {"engines": options, "unavailable": str(error)}
     return {"engines": options}

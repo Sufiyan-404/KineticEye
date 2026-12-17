@@ -96,12 +96,16 @@ def test_gemini_consent_origin_minimization_cache_and_deterministic_measurements
     app.state.eye = service(transport)
     with TestClient(app) as client:
         assert client.get("/eye/status").json() == {"hostedAvailable": True, "provider": "gemini"}
+        assert client.get("/eye/status?details=true").json() == {
+            "hostedAvailable": True, "provider": "gemini", "reason": "configured"}
         for payload, headers in [(request_data(hostedConsent=False), ORIGIN),
                                  (request_data(hostedProvider=None), ORIGIN),
                                  (request_data(hostedProvider="groq"), ORIGIN), (request_data(), {})]:
             assert client.post("/eye/coach", json=payload, headers=headers).json()["source"] == "rule_based"
         assert not calls
+        assert client.get("/eye/status?details=true").json()["reason"] == "configured"
         result = client.post("/eye/coach", json=request_data(), headers=ORIGIN).json()
+        assert client.get("/eye/status?details=true").json()["reason"] == "verified"
         cache = client.post("/eye/coach", json=request_data(), headers=ORIGIN).json()
     assert len(calls) == 1 and result == cache
     assert result["source"] == "hosted_ai" and result["provider"] == "gemini"
@@ -143,6 +147,9 @@ def test_invalid_gemini_key_rejects_configuration_without_logging_value(monkeypa
     monkeypatch.setenv("KINETICEYE_GEMINI_FREE_TIER_CONFIRMED", "true")
     monkeypatch.setenv("GEMINI_API_KEY", key)
     assert EyeService.from_environment().provider is None
+    with TestClient(create_app()) as client:
+        assert client.get("/eye/status?details=true").json() == {
+            "hostedAvailable": False, "reason": "invalid_credential_configuration" if key else "missing_key"}
     assert "result=invalid_credential_configuration" in caplog.text
     if key:
         assert key not in caplog.text and "fixture-key" not in caplog.text
@@ -254,6 +261,16 @@ def test_provider_failures_fall_back_without_echo_or_retry(mode, reason, http_st
         status = "quota_exhausted" if mode == 429 else "unavailable"
         first = await eye.coach(EyeRequest.model_validate(request_data()), True)
         assert first["source"] == "rule_based" and first["hostedStatus"] == status
+        expected = "unavailable"
+        if mode in {"offline", "dns", "tls", "timeout", "read_timeout"}:
+            expected = "network"
+        elif mode in {401, "invalid_key"}:
+            expected = "authentication_rejected"
+        elif mode == 403:
+            expected = "permission_rejected"
+        elif mode == 429:
+            expected = "quota"
+        assert eye.availability == expected
         assert "provider-only detail" not in str(first)
         assert "6 completed repetitions" in first["summary"]
         again = await eye.coach(EyeRequest.model_validate(request_data()), True)

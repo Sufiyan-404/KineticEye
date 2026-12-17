@@ -52,3 +52,24 @@ export function hasHostedConsent(
 ) {
   return !!consent && consent.profile === profile && consent.provider === provider;
 }
+
+export function geminiStatus(provider: EyeProvider | null, reason?: string) {
+  if (provider === "groq") return "Gemini is off. This backend uses Groq.";
+  switch (reason) {
+    case "disabled": return "Hosted coaching is disabled on the backend.";
+    case "free_tier_unconfirmed": return "Gemini free-tier use has not been confirmed.";
+    case "missing_key": return "Gemini API key missing on the backend.";
+    case "invalid_credential_configuration": return "Invalid Gemini credential configuration.";
+    case "unsupported_model": return "Unsupported Gemini model configuration.";
+    case "invalid_limits": case "budget_disabled": return "Check the backend's Gemini budget settings.";
+    case "authentication_rejected": return "Gemini rejected the credential. Check the backend key.";
+    case "permission_rejected": return "Gemini denied access. Check project permissions.";
+    case "verified": return "Last backend Gemini request succeeded.";
+    case "network": return "Last Gemini request failed to connect or timed out.";
+    case "quota": return "Last Gemini request hit a quota or rate limit.";
+    case "unavailable": return "Last Gemini request unavailable or response unusable.";
+    case "unreachable": return "Could not check the coaching backend.";
+    default: return provider === "gemini" ? "Gemini configured. No verified request yet."
+      : "Gemini unavailable. Check the backend configuration.";
+  }
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {buildEyeRequestContext, previousQuestions} from "./eyeContext.ts";
-import {hasHostedConsent, parseEyeAnswer} from "./eyeResponse.ts";
+import {geminiStatus, hasHostedConsent, parseEyeAnswer} from "./eyeResponse.ts";
 import {WorkoutSession} from "./workoutHistory.ts";
 
 function fixture(id, exercise, at, options = {}) {
@@ -59,4 +59,14 @@ test("hosted consent is scoped to the current profile and provider", () => {
   assert.equal(hasHostedConsent(consent, "another-profile", "gemini"), false);
   assert.equal(hasHostedConsent(consent, "first-profile", "groq"), false);
   assert.equal(hasHostedConsent(consent, "first-profile", null), false);
+});
+
+test("Gemini distinguishes provider state from consent and never echoes arbitrary status text", () => {
+  assert.match(geminiStatus(null, "missing_key"), /missing/);
+  assert.match(geminiStatus("gemini", "configured"), /No verified/);
+  assert.match(geminiStatus("gemini", "verified"), /succeeded/);
+  assert.match(geminiStatus("gemini", "network"), /connect/);
+  assert.match(geminiStatus("gemini", "quota"), /quota/);
+  assert.match(geminiStatus("groq", "verified"), /Gemini is off/);
+  assert.doesNotMatch(geminiStatus(null, "secret-detail"), /secret-detail/);
 });

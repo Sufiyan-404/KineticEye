@@ -365,3 +365,28 @@ def test_openvino_size_mismatch_fails_before_inference(tmp_path):
     config = PoseConfig(engine="yolo", device="openvino", image_size=640, model_path=folder)
     with pytest.raises(PoseEngineUnavailable, match="export size"):
         yolo_pose.validate_model_path(config)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
+def test_engine_listing_checks_dependencies_and_device(monkeypatch, tmp_path, device):
+    monkeypatch.setenv("KINETICEYE_POSE_ENGINE", "yolo")
+    monkeypatch.setenv("KINETICEYE_YOLO_DEVICE", device)
+    path = tmp_path / MODEL_NAME
+    path.touch()
+    monkeypatch.setenv("KINETICEYE_YOLO_MODEL", str(path))
+    monkeypatch.setattr(yolo_pose, "find_spec", lambda name: None)
+    with TestClient(create_app()) as client:
+        status = client.get("/pose-engines").json()
+        assert "optional YOLO dependencies" in status["unavailable"]
+        assert [item["id"] for item in status["engines"]] == ["mediapipe"]
+        monkeypatch.setattr(yolo_pose, "find_spec", lambda name: object())
+        hardware = SimpleNamespace(is_available=lambda: False, device_count=lambda: 1)
+        monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+            cuda=hardware, backends=SimpleNamespace(mps=hardware)))
+        if device != "cpu":
+            status = client.get("/pose-engines").json()
+            assert "unavailable" in status["unavailable"]
+            assert len(status["engines"]) == 1
+        hardware.is_available = lambda: True
+        options = client.get("/pose-engines").json()["engines"]
+        assert options[1]["id"] == "yolo" and options[1]["device"] == device

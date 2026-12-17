@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Exercise } from "../lib/analysisApi";
 import { askEye, loadEyeProvider, type EyeAnswer } from "../lib/eyeApi";
 import { buildEyeRequestContext, eyePreferences, previousQuestions } from "../lib/eyeContext";
-import { hasHostedConsent, type EyeProvider } from "../lib/eyeResponse";
+import { geminiStatus, hasHostedConsent, type EyeProvider } from "../lib/eyeResponse";
 import type { ProfilePreferences } from "../lib/localProfile";
 import { exerciseName } from "../lib/workoutAnalytics";
 import type { WorkoutRecord } from "../lib/workoutHistory";
@@ -48,6 +48,8 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
   records: WorkoutRecord[]; loading: boolean; historyError: boolean; onHistory: () => void; preferences: ProfilePreferences; profile: string;
 }) {
   const [provider, setProvider] = useState<EyeProvider | null | undefined>(undefined);
+  const [reason, setReason] = useState<string>();
+  const [revision, refresh] = useState(0);
   const [consentChoice, setConsent] = useState<{profile: string; provider: EyeProvider} | null>(null);
   const consent = hasHostedConsent(consentChoice, profile, provider);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -63,10 +65,17 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
   useEffect(() => {
     const controller = new AbortController();
     void loadEyeProvider(controller.signal)
-      .then(value => { if (!controller.signal.aborted) setProvider(value); })
-      .catch(() => { if (!controller.signal.aborted) setProvider(null); });
+      .catch(() => ({provider: null, reason: "unreachable"}))
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setProvider(value.provider);
+        setReason(value.reason);
+        setConsent(current => current?.provider === value.provider ? current : null);
+      });
+    return () => controller.abort();
+  }, [revision]);
+  useEffect(() => {
     return () => {
-      controller.abort();
       pending.current?.abort();
       pending.current = null;
     };
@@ -105,6 +114,7 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
         preferences: eyePreferences(preferences), hostedConsent: !!provider && consent,
         hostedProvider: provider ?? undefined}, controller.signal);
       if (pending.current !== controller || controller.signal.aborted) return;
+      if (provider && consent) refresh(value => value + 1);
       if (mode === "report") setReport(answer);
       else if (text) {
         setMessages(previous => [...previous, {question: text, answer}].slice(-6));
@@ -148,8 +158,13 @@ export function EyePanel({records, loading, historyError, onHistory, preferences
       {historyError && <p role="alert">Workout history is unavailable. General coaching is still available.</p>}
       {!loading && !historyError && !records.length && <p>No saved workouts yet. Ask a general exercise question.</p>}
       <p>{provider === undefined ? "Rule-based coaching · Checking hosted provider."
-        : !provider ? "Rule-based coaching · Hosted provider unavailable or off."
-        : consent ? "Hosted coaching enabled for this visit." : "Rule-based coaching · Hosted consent not granted."}</p>
+        : !provider ? "Rule-based coaching"
+        : consent ? `${provider === "gemini" ? "Gemini" : "Groq"} enabled for this visit. Each answer shows its source.`
+        : "Rule-based coaching · Hosted consent not granted."}</p>
+      <div className="eye-consent">
+        {provider !== "gemini" && <label><input type="checkbox" disabled /> Gemini-assisted coaching</label>}
+        {provider !== undefined && <small>{geminiStatus(provider, reason)}</small>}
+      </div>
       {provider && <div className="eye-consent">
         <label><input type="checkbox" checked={consent} onChange={event => {
           if (!event.target.checked) cancel();

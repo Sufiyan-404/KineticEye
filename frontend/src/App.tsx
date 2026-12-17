@@ -1848,7 +1848,7 @@ export default function App() {
         preferences={preferences} onHistory={() => navigate("analytics")} />,
       demo: <DemoPanel onLive={() => navigate("live")} onRecorded={() => navigate("recorded")} />,
       live: <LiveWorkoutPanel cameraDeviceId={liveCameraDeviceId} key={profile + exercise} saveWorkout={history.save}
-        initialGhost={preferences.ghost} initialVoice={preferences.voice} beginner={preferences.experience === "beginner"}
+        initialGhost={preferences.ghost} initialVoice={preferences.voice} voiceProfile={profile} beginner={preferences.experience === "beginner"}
         exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} />,
       recorded: <VideoAnalysisPanel key={profile + exercise} saveWorkout={history.save}
         exercise={exercise} onExercise={setExercise} onBack={() => navigate("dashboard")} />,

@@ -47,8 +47,8 @@ const READOUT_INTERVAL_MS = 250;
 
 const angle = (value: number | null | undefined) => value == null ? "—" : `${value.toFixed(1)}°`;
 
-export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cameraDeviceId, initialGhost = false, initialVoice = false, beginner = false}: {
-  cameraDeviceId?: string; initialGhost?: boolean; initialVoice?: boolean; beginner?: boolean;
+export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cameraDeviceId, initialGhost = false, initialVoice = false, voiceProfile = "guest", beginner = false}: {
+  cameraDeviceId?: string; initialGhost?: boolean; initialVoice?: boolean; voiceProfile?: string; beginner?: boolean;
   saveWorkout: SaveWorkout; onBack: () => void; exercise: Exercise; onExercise: (exercise: Exercise) => void;
 }) {
   const details = exerciseDetails[exercise];
@@ -92,7 +92,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
   const [analysis, setAnalysis] = useState<Readout | null>(null);
   const [mirrored, setMirrored] = useState(false);
   const mirror = useRef(false);
-  const voice = useLiveVoice(initialVoice);
+  const voice = useLiveVoice(initialVoice, voiceProfile);
   const voiceQueue = voice.queue;
 
   const stop = useCallback((reason: "cancelled" | "failed" = "cancelled") => {
@@ -206,7 +206,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
     let analyzedFrames = 0;
     let lastMeasurementAt = startedAt;
     let visualCue = new StableSignal<string | null>(null);
-    let announcements = new WorkoutVoice(voiceQueue);
+    let announcements = new WorkoutVoice(voiceQueue, voice.choices);
     let hadPose = false;
     let lastReadoutAt = -Infinity;
     let lastReadout: Readout | null = null;
@@ -315,8 +315,8 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
             setWorkout(record.telemetry);
             if (shouldSaveWorkout(practice)) void saving.submit(record);
             else if (practice) setPracticeSummary({drill: practice, record});
-            voiceQueue.offer({key: "finish", kind: "finish",
-              text: `Session complete. ${count} ${count === 1 ? "repetition" : "repetitions"}.`});
+            if (Object.values(voice.choices()).some(Boolean)) voiceQueue.offer({key: "finish", kind: "finish",
+              text: `Workout complete. You performed ${count} ${count === 1 ? "repetition" : "repetitions"}.`});
           } else setUnsaved("Session ended without saved workout telemetry.");
         } else if (finishPending.current) {
           // One JPEG may already be queued ahead of the finish command.
@@ -334,7 +334,9 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           session.current?.start();
           pending.current = null;
           setConnectedEngine(reply.pose_engine);
-          setStatus(`Connected · ${poseEngineLabel(reply.pose_engine, reply.pose_device)}`);
+          const actual = poseEngineLabel(reply.pose_engine, reply.pose_device);
+          setStatus(reply.pose_engine && reply.pose_engine !== engine
+            ? `Fallback connected · ${actual}` : `Connected · ${actual}`);
           scheduleCapture();
           if (import.meta.env.DEV) {
             console.debug("[KineticEye live] start to backend ready (ms)", performance.now() - startedAt);
@@ -449,7 +451,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
           session.current.start();
           setError("");
           visualCue = new StableSignal<string | null>(null);
-          announcements = new WorkoutVoice(voiceQueue);
+          announcements = new WorkoutVoice(voiceQueue, voice.choices);
           hadPose = false;
           lastReadout = null;
           lastReadoutAt = -Infinity;
@@ -633,9 +635,15 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         setMirrored(mirror.current);
         clearOverlay(canvas.current);
       }} /> Mirror preview</label>
-      <label><input type="checkbox" checked={voice.enabled} disabled={!voice.voices.length}
-        onChange={event => voice.toggle(event.target.checked)} /> Voice coaching</label>
-      {voice.enabled && <>
+      {(["counts", "feedback", "encourage"] as const).map(name =>
+        <label key={name}><input type="checkbox" checked={voice.settings[name]} disabled={!voice.voices.length}
+          onChange={() => voice.toggle(name)} /> {{counts: "Voice repetition counting",
+            feedback: "Voice posture feedback", encourage: "Encouragement"}[name]}</label>)}
+      <button type="button" className="secondary" onClick={voice.mute}>Mute all</button>
+      <button type="button" className="secondary" disabled={running || !voice.voices.length}
+        onClick={voice.test}>Test voice</button>
+      {voice.failed && <small role="status">Speech failed. Check system audio and try Test voice before starting.</small>}
+      {!!voice.voices.length && <>
         <label>Voice <select value={voice.voiceId} onChange={event => voice.selectVoice(event.target.value)}>
           {voice.voices.map(item => <option key={item.voiceURI} value={item.voiceURI}>{item.name} ({item.lang})</option>)}
         </select></label>
@@ -644,7 +652,7 @@ export function LiveWorkoutPanel({onBack, exercise, onExercise, saveWorkout, cam
         </select></label>
       </>}
       {!voice.voices.length && <small>{voice.available
-        ? "A local system voice is unavailable. Text coaching is available."
+        ? "A local English system voice is unavailable. Text coaching is available."
         : "Speech is unavailable in this browser. Text coaching is available."}</small>}
     </fieldset>
     <p role="status" className="live-help">{finished && workout

@@ -24,10 +24,13 @@ export async function askEye(request: EyeRequest, signal: AbortSignal): Promise<
   return parseEyeAnswer(await response.json());
 }
 
-export async function loadEyeProvider(signal: AbortSignal): Promise<EyeProvider | null> {
-  const response = await fetch(`${API_BASE}/eye/status`, {signal, cache: "no-store"});
-  if (!response.ok) return null;
+export async function loadEyeProvider(signal: AbortSignal): Promise<{provider: EyeProvider | null; reason?: string}> {
+  const response = await fetch(`${API_BASE}/eye/status?details=true`, {signal, cache: "no-store"});
+  if (!response.ok) throw new Error();
   const status = await response.json();
-  return status?.hostedAvailable === true && (status.provider === "gemini" || status.provider === "groq")
+  const provider = status?.hostedAvailable === true && (status.provider === "gemini" || status.provider === "groq")
     ? status.provider : null;
+  const rejected = provider === "gemini" &&
+    (status.reason === "authentication_rejected" || status.reason === "permission_rejected");
+  return {provider: rejected ? null : provider, reason: status?.reason};
 }
