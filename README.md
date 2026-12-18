@@ -1,4 +1,4 @@
-KineticEye
+# KineticEye
 Movement, Measured.
 
 Camera-based exercise analytics and AI-assisted fitness coaching — using computer vision, measurable joint geometry and deterministic repetition counting.
@@ -6,7 +6,7 @@ Project status: Working academic prototype · Local-first operation · Post-exhi
 Supported exercises: Push-ups and bodyweight squats
 Recommended engine: MediaPipe CPU · No dedicated GPU or paid AI API required
 
-Overview
+# Overview
 KineticEye helps people understand how they perform an exercise, rather than simply recording how many repetitions they complete. It analyses live webcam frames or recorded exercise videos, identifies body landmarks, measures projected joint angles, checks movement eligibility, counts completed repetitions and presents understandable feedback.
 
 The application combines a React web interface with a Python/FastAPI analysis backend. AI-based pose estimation provides the observations; geometric calculations, exercise-specific rules and state machines determine the measured results. An optional AI-assisted coaching layer interprets structured observations without controlling the repetition counter or inventing measurements.
@@ -22,7 +22,7 @@ The project's proposed value lies in combining:
 - Accessible engineering: a CPU-first default, optional pose-engine experiments and transparent measurement provenance.
 These are product design goals, not claims that KineticEye is unique or superior to existing fitness platforms. Target-user demand, usability and competitive advantage still need systematic testing. The current project is an academic prototype, not a validated commercial product.
 Capabilities
-Area	Implemented functionality
+# Area	Implemented functionality
 Live workout	Webcam preview, camera preparation, sampled-frame pose analysis, measured skeleton, joint-angle arcs, tracking and readiness feedback
 Recorded video	MP4 analysis, progress reporting, orientation correction and structured workout results
 Exercise analysis	Push-up and bodyweight squat counting with posture gating, movement continuity checks and complete-cycle validation
@@ -44,7 +44,7 @@ Voice, Ghost Trainer and The Eye
 - Voice coaching uses a browser-reported local English system voice. It is off by default and requests no microphone. Spoken numbers follow confirmed backend counts; delayed announcements may be skipped, so the displayed count remains authoritative.
 - Ghost Trainer provides an illustrative 2D reference, not a medically validated ideal pose. It hides when tracking or geometry is unsuitable. The squat Ghost Trainer is unavailable with YOLO because that model lacks the required heel and toe landmarks.
 - The Eye uses curated coaching cues and workout observations. Rule-based guidance works without an API key. Gemini can optionally select from approved cues after consent; the backend validates the selection and independently renders measured facts. It is not an unrestricted general-purpose AI fitness chatbot.
-How it works
+# How it works
 ```mermaid
 flowchart TD
     A[Live webcam] --> B[Sampled JPEG frames over WebSocket]
@@ -62,7 +62,7 @@ flowchart TD
     M -. Optional consent-based cue selection .-> N[Gemini API]
     M --> K
 ```
-Measurement pipeline
+# Measurement pipeline
 1. Estimate anatomical landmark positions in each analysed frame.
 2. Check required joints, confidence, framing and continuity of the tracked geometry.
 3. Calculate projected joint angles and other geometric relationships.
@@ -281,6 +281,11 @@ Documentation
 - [Release candidate assessment](docs/RELEASE_CANDIDATE.md)
 Academic project and contributors
 Academic detail	Information
+## Academic Documentation
+
+- [Project Report](docs/academic/KineticEye_Project_Report.pdf)
+- [Exhibition Presentation](docs/academic/KineticEye_Exhibition_Presentation.pptx)
+
 Official title	KINETICEYE: SPORTS VIDEO ANALYTICS AND ACTION COUNTER
 Exhibition title	KineticEye — AI-Powered Fitness Coaching and Real-Time Biomechanical Analysis
 Institution	CMR Institute of Technology, Bengaluru
