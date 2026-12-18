@@ -1,603 +1,299 @@
-# KineticEye — AI-Powered Sports Video Analytics & Exercise Form Analysis
+KineticEye
+Movement, Measured.
 
-## Phase 2 verification
+Camera-based exercise analytics and AI-assisted fitness coaching — using computer vision, measurable joint geometry and deterministic repetition counting.
+Project status: Working academic prototype · Local-first operation · Post-exhibition development
+Supported exercises: Push-ups and bodyweight squats
+Recommended engine: MediaPipe CPU · No dedicated GPU or paid AI API required
 
-See [the Phase 2 audit and verification guide](docs/PHASE_2.md) for the live counter root cause,
-benchmark results, exact PowerShell steps, and staging instructions. The [API contract](docs/API.md)
-covers upload progress and optional workout coaching. Full-frame video analysis and built-in coaching
-tips are the defaults.
+Overview
+KineticEye helps people understand how they perform an exercise, rather than simply recording how many repetitions they complete. It analyses live webcam frames or recorded exercise videos, identifies body landmarks, measures projected joint angles, checks movement eligibility, counts completed repetitions and presents understandable feedback.
 
-## Website & Project Links
+The application combines a React web interface with a Python/FastAPI analysis backend. AI-based pose estimation provides the observations; geometric calculations, exercise-specific rules and state machines determine the measured results. An optional AI-assisted coaching layer interprets structured observations without controlling the repetition counter or inventing measurements.
 
-- **Deployed Website:** https://kineticeye-fitness.onrender.com (confirm the assigned frontend URL)
-- **Backend API:** https://kineticeye.onrender.com
-- **API Documentation:** https://kineticeye.onrender.com/docs
-- **Backend Health Check:** https://kineticeye.onrender.com/health
-- **Original Design Prototype:** https://sable-modal-29074405.figma.site/
-- **GitHub Repository:** https://github.com/Sufiyan-404/KineticEye
+KineticEye was developed as a first-year Artificial Intelligence and Machine Learning academic project at CMR Institute of Technology, Bengaluru, under Visvesvaraya Technological University (VTU), and presented at the December 2026 exhibition.
+Who is it for?
+The initial intended users are students and beginner home exercisers who want accessible, camera-based feedback on basic bodyweight exercise technique without specialised fitness hardware or a paid AI service.
 
-## About the Project
-
-KineticEye is an AI-powered sports video analytics and exercise-form analysis platform developed as a first-year Artificial Intelligence and Machine Learning (AIML) mini project.
-
-The platform combines computer vision, pose estimation, mathematical joint-angle calculations, movement analysis and an interactive fitness dashboard to provide measurable insights into exercise performance.
-
-The current exercise analysis engine primarily focuses on push-ups, using Python, OpenCV, MediaPipe and NumPy to detect body landmarks, calculate elbow, shoulder and hip angles, validate landmark visibility and evaluate exercise form through rule-based analysis.
-
-A state-based repetition counter recognizes complete **TOP → BOTTOM → TOP** movement cycles, reducing incorrect counts caused by incomplete movements.
-
-KineticEye supports recorded video analysis and live webcam-based exercise tracking through an integrated FastAPI backend and a React-based web interface.
-
-The frontend and backend are deployed on Render, making the platform accessible through a web browser without requiring users to install the Python analysis environment locally.
-
-## Project Objectives
-
-- Develop an accessible computer vision-based fitness analysis platform.
-- Automatically detect human body landmarks during exercise.
-- Calculate measurable joint angles using mathematical techniques.
-- Identify completed exercise repetitions.
-- Evaluate exercise form and movement consistency.
-- Provide visual feedback through an interactive web interface.
-- Support both recorded video and real-time webcam analysis.
-- Establish a foundation for future machine learning-based exercise classification and personalized fitness analytics.
-
-## Features
-
-### 1. AI-Powered Pose Estimation
-
-Uses MediaPipe to identify important body landmarks, including shoulders, elbows, wrists, hips, knees and ankles.
-
-### 2. Real-Time Skeleton Overlay
-
-Displays detected body landmarks and skeletal connections over the live webcam feed.
-
-### 3. Mathematical Joint-Angle Calculation
-
-Uses geometric mathematics and NumPy to calculate elbow, shoulder and hip angles for exercise performance analysis.
-
-### 4. Automatic Repetition Counting
-
-Recognizes complete push-up repetitions using a state-based TOP → BOTTOM → TOP movement sequence.
-
-Incomplete movements are prevented from being counted as complete repetitions by the state-based counting logic.
-
-### 5. Rule-Based Exercise Form Analysis
-
-Evaluates selected posture indicators, joint angles, movement phases and landmark visibility using predefined exercise-specific rules.
-
-### 6. Recorded Video Analysis
-
-Allows users to upload supported MP4 exercise videos through the website.
-
-The backend processes video frames and returns:
-
-- Total frames processed.
-- Frames containing a detected person.
-- Completed repetition count.
-- Analysis status.
-- Exercise form observations.
-- Repetition-level feedback and recommendations, when available.
-
-### 7. Live Webcam Analysis
-
-Supports real-time exercise tracking through secure WebSocket connections.
-
-The live workout interface provides:
-
-- Webcam-based pose detection.
-- Real-time skeleton visualization.
-- Live repetition counting.
-- Elbow, shoulder and hip angle measurements.
-- Movement-phase identification.
-- Workout reset and stop controls.
-
-### 8. Interactive Fitness Dashboard
-
-Provides a responsive web interface for exercise selection, video analysis, live workout tracking, exercise references and fitness-related information.
-
-### 9. Exercise Form Feedback
-
-Generates rule-based observations and recommendations to help users understand selected aspects of their exercise technique.
-
-### 10. Frame-Level Feature Extraction
-
-Extracts movement features into CSV files for further analysis, debugging, calibration and future machine learning research.
-
-### 11. Cloud-Based Deployment
-
-The frontend and backend are hosted on Render, providing public HTTPS access and secure WebSocket communication when configured correctly.
-
-## Exercise Support
-
-| Exercise | Current Status |
-|---|---|
-| Push-ups | Analysis implemented |
-| Squats | Future analysis extension |
-| Lunges | Future analysis extension |
-| Plank | Future analysis extension |
-| Bicep curls | Planned |
-| Shoulder press | Future analysis extension |
-| Other exercises | Planned |
-
-The website includes multiple exercise references and interface elements. However, the current automated analysis engine primarily supports push-ups.
-
-## Technology Stack
-
-### Frontend
-
-- React
-- TypeScript
-- Vite
-- CSS
-- Tailwind CSS
-- Figma
-- pnpm
-
-### Backend
-
-- Python 3.12.10
-- FastAPI
-- Uvicorn
-- Pydantic
-- WebSockets
-- Python Multipart
-
-### Artificial Intelligence & Computer Vision
-
-- MediaPipe 0.10.21
-- OpenCV Contrib 4.11.0.86
-- NumPy 1.26.4
-- TensorFlow Lite inference through MediaPipe
-
-### Data Processing & Analytics
-
-- Pandas
-- CSV-based feature extraction
-- Geometric joint-angle calculations
-- Rule-based exercise classification
-- State-based repetition counting
-
-### Testing & Development
-
-- pytest
-- Git
-- GitHub
-- Visual Studio Code
-- Warp Terminal
-- PowerShell
-
-### Cloud Deployment
-
-- Render Web Service
-- Render Static Site
-- Docker
-- Linux
-- HTTPS
-- Secure WebSockets (WSS)
-
-## System Architecture
-
-```text
-                 User / Web Browser
-                         |
-                         v
-              React + TypeScript Frontend
-                 Render Static Site
-                         |
-                 HTTPS / WebSockets
-                         |
-                         v
-                  FastAPI Backend
-              Render Docker Web Service
-                         |
-                         v
-                MediaPipe + OpenCV
-                  Pose Estimation
-                         |
-                         v
-               Body Landmark Detection
-                         |
-                         v
-                Visibility Validation
-                         |
-                         v
-                Joint-Angle Calculation
-                         |
-                         v
-                 Exercise Form Analysis
-                         |
-                         v
-                  Repetition Counting
-                         |
-                         v
-             Feedback and Feature Extraction
-                         |
-                         v
-                  Frontend Dashboard
+The project's proposed value lies in combining:
+- Explainable measurements: visible joint angles, tracking confidence, completed movement cycles and repetition-level observations.
+- Actionable practice: a measured skeleton, phase-aware feedback, illustrative reference poses and focused corrective drills.
+- Local-first operation: core analysis and rule-based guidance can run on a supported laptop without internet after initial setup; workout history stays in the browser.
+- Accessible engineering: a CPU-first default, optional pose-engine experiments and transparent measurement provenance.
+These are product design goals, not claims that KineticEye is unique or superior to existing fitness platforms. Target-user demand, usability and competitive advantage still need systematic testing. The current project is an academic prototype, not a validated commercial product.
+Capabilities
+Area	Implemented functionality
+Live workout	Webcam preview, camera preparation, sampled-frame pose analysis, measured skeleton, joint-angle arcs, tracking and readiness feedback
+Recorded video	MP4 analysis, progress reporting, orientation correction and structured workout results
+Exercise analysis	Push-up and bodyweight squat counting with posture gating, movement continuity checks and complete-cycle validation
+Form observations	Confidence-aware, exercise-specific feedback; provisional form scores where sufficient measurements exist
+Voice coaching	Optional spoken confirmed rep counts, posture cues, encouragement and final count; independent controls and voice test
+Ghost Trainer	Illustrative phase-aware reference overlay and targeted visual guidance
+Corrective practice	Exercise-specific drills and measured comparisons when enough eligible repetitions are available
+Workout telemetry	Duration, estimated time under tension, joint ranges, rep timing, consistency and angle waveforms
+Personal analytics	Browser-local profiles, preferences, workout history, dashboard trends, history deletion and JSON export
+The Eye	Curated rule-based workout guidance and chat, with optional consent-based Gemini assistance
+Offline demonstration	Local analysis with hosted services disabled; separately labelled cached results for demonstrations
+Engineering research	Optional YOLO pose backend, engine/device reporting, benchmark tools and frame-level calibration diagnostics
+Exercise support
+Exercise	Live	Recorded	Measured joint feedback
+Push-ups	Supported	Supported	Elbow, shoulder and hip geometry
+Bodyweight squats	Supported	Supported	Knee, hip and trunk geometry
+Other exercise references in the interface do not imply automated exercise support. The user selects the exercise before analysis; automatic recognition of arbitrary exercises is not implemented.
+Voice, Ghost Trainer and The Eye
+- Voice coaching uses a browser-reported local English system voice. It is off by default and requests no microphone. Spoken numbers follow confirmed backend counts; delayed announcements may be skipped, so the displayed count remains authoritative.
+- Ghost Trainer provides an illustrative 2D reference, not a medically validated ideal pose. It hides when tracking or geometry is unsuitable. The squat Ghost Trainer is unavailable with YOLO because that model lacks the required heel and toe landmarks.
+- The Eye uses curated coaching cues and workout observations. Rule-based guidance works without an API key. Gemini can optionally select from approved cues after consent; the backend validates the selection and independently renders measured facts. It is not an unrestricted general-purpose AI fitness chatbot.
+How it works
+```mermaid
+flowchart TD
+    A[Live webcam] --> B[Sampled JPEG frames over WebSocket]
+    C[Recorded MP4] --> D[OpenCV decoding via HTTP upload]
+    B --> E[FastAPI backend]
+    D --> E
+    E --> F[Pose estimation: MediaPipe or configured YOLO]
+    F --> G[Landmark eligibility and tracking continuity]
+    G --> H[2D geometry and posture rules]
+    H --> I[Repetition state machine]
+    I --> J[Workout telemetry and form observations]
+    J --> K[React feedback and dashboard]
+    K --> L[Browser IndexedDB history]
+    J --> M[The Eye: curated rule-based coaching]
+    M -. Optional consent-based cue selection .-> N[Gemini API]
+    M --> K
 ```
+Measurement pipeline
+1. Estimate anatomical landmark positions in each analysed frame.
+2. Check required joints, confidence, framing and continuity of the tracked geometry.
+3. Calculate projected joint angles and other geometric relationships.
+4. Check exercise-specific posture and starting-position requirements.
+5. Advance the repetition state machine only when the movement meets its transition criteria.
+6. Preserve completed repetitions and discard invalid or interrupted partial cycles.
+7. Return measured results, observations and available telemetry to the interface.
+For example, a push-up must complete a valid top-to-bottom-to-top cycle; merely bending the elbows while standing is not intended to count. A squat must begin from an eligible standing position, descend sufficiently under the configured rules and return to standing.
 
-## Project Structure
+For three landmarks A, B and C, the angle at B is calculated from vectors u = A − B and v = C − B:
+\theta = \cos^{-1}\left(\frac{\mathbf{u}\cdot\mathbf{v}}{\|\mathbf{u}\|\,\|\mathbf{v}\|}\right)\frac{180}{\pi}
+The actual pipeline handles unavailable or degenerate measurements. These are projected 2D estimates from a camera, not clinical 3D biomechanics.
+Technology stack
+Layer	Technologies
+Frontend	React 19, TypeScript, Vite, Tailwind CSS, pnpm
+Backend	Python 3.12, FastAPI, Uvicorn, Pydantic
+Computer vision	MediaPipe Pose, OpenCV, NumPy
+Optional pose research	YOLO26n-Pose, PyTorch, OpenVINO
+Communication	HTTP/JSON, multipart upload, WebSocket JPEG frames
+Local persistence	IndexedDB, browser storage
+Audio	Web Speech API (local speech synthesis)
+Optional AI	Gemini; deterministic offline fallback
+Development and testing	pytest, frontend unit checks, TypeScript, Git and GitHub
+Deployment configuration	Docker and Render; public release currently on hold
+Pose engines and performance
+Configuration	Landmark model	Status
+MediaPipe CPU	33 landmarks	Stable default; recommended for normal use
+YOLO26n-Pose / PyTorch CPU	17 COCO keypoints	Optional experiment; 320 and 640 input sizes benchmarked
+YOLO26n-Pose / OpenVINO CPU	17 COCO keypoints	Optional experiment; 320 and 640 input sizes benchmarked
+YOLO CUDA / MPS	17 COCO keypoints	Configurable research paths; successful physical accelerated inference not established
+Intel Iris Xe GPU acceleration	—	Unverified; the current OpenVINO adapter targets CPU
+Both pose engines feed the shared movement-analysis contract, but their raw confidence values and available landmarks differ. The application reports the actual engine/device; a failed experimental session does not silently switch engines during a workout.
+Measured laptop baseline
+Development hardware: Dell Inspiron 3501, Intel Core i5-1135G7, 8 GB RAM, Intel Iris Xe integrated graphics, Windows x64.
 
-```text
-KineticEye/
-|
-|-- person1/
-|   |-- src/
-|       |-- pose_detector.py
-|       |-- pose_demo.py
-|
-|-- person2/
-|   |-- src/
-|       |-- angle_calculator.py
-|       |-- form_analyzer.py
-|       |-- feature_extractor.py
-|       |-- repetition_counter.py
-|       |-- pose_adapter.py
-|       |-- pose_detector.py
-|       |-- feedback_report.py
-|       |-- api_server.py
-|       |-- live_ws.py
-|       |-- video_analysis_demo.py
-|       |-- pushup_angle_demo.py
-|       |-- single_frame_demo.py
-|       |-- Automated test files
-|
-|-- frontend/
-|   |-- src/
-|   |-- public/
-|   |-- package.json
-|   |-- pnpm-lock.yaml
-|   |-- vite.config.ts
-|   |-- .env.example
-|
-|-- Dockerfile
-|-- .dockerignore
-|-- requirements.txt
-|-- .gitignore
-|-- README.md
-```
+Historical local benchmark using the same stationary push-up reference image, 60 measured frames and eight warm-up frames:
+Engine	Median inference	Median analysed-frame processing	Throughput	Peak process memory
+MediaPipe CPU	23.913 ms	28.289 ms	34.29 FPS	203.8 MiB
+YOLO PyTorch CPU 320	42.133 ms	58.310 ms	17.36 FPS	342.8 MiB
+These are processing benchmarks, not live camera FPS, clinical accuracy or rep-count accuracy measurements. Browser capture, JPEG encoding, transport, device thermals and camera conditions affect actual performance. The stationary fixture does not demonstrate performance on fast or varied human movements.
 
-## API Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/health` | Backend health verification |
-| POST | `/analyze-video` | Recorded push-up video analysis |
-| WebSocket | `/ws/live` | Real-time webcam exercise analysis |
-| GET | `/analysis-progress/{analysis_id}` | Read progress for an active upload |
-| POST | `/coaching` | Request coaching from a completed recorded workout |
-| GET | `/docs` | Interactive FastAPI documentation |
-
-### Health Check Response
-
-```json
-{
-  "status": "healthy"
-}
-```
-
-## Installation & Local Setup
-
-The following instructions are intended for Windows computers.
-
-### Step 1: Prerequisites
-
-Install:
-
-- Python 3.12
-- Git
-- Node.js
-- pnpm
-
-A webcam is required for live workout demonstrations. A recorded push-up video is required for recorded video analysis.
-
-### Step 2: Clone the Repository
-
-```powershell
-git clone https://github.com/Sufiyan-404/KineticEye.git
+A separate controlled Cloud browser benchmark recorded approximately 14.94 to 22.62 analysed frames/s after adaptive sampling on a stationary 30 FPS synthetic camera. That finding is not a guarantee for other devices. See [live timing measurements](docs/LIVE_COACHING.md) and [engine benchmarks](docs/YOLO_POSE.md).
+Getting started
+Prerequisites
+- An authorised copy of the private repository.
+- Python 3.12, Git, Node.js compatible with the repository's Vite version, and pnpm. Use the project's tested Node environment where possible.
+- A supported desktop browser (Chrome recommended), webcam for live sessions, and a consented MP4 for recorded analysis.
+- Internet for initial dependency installation. A Gemini API key, CUDA and YOLO are not required for the default setup.
+The stable path is Windows x64. Linux x64 and compatible native Apple Silicon environments can use the POSIX commands below, but verify dependencies and real camera behaviour on the target device. The current pinned stack has known Intel macOS wheel limitations; see the [platform notes](docs/EXHIBITION_ACCEPTANCE.md).
+1. Obtain the current competition branch
+In Warp PowerShell on Windows, or your usual Git terminal on Linux/macOS:
+git clone --branch feat/competition-ai-integration https://github.com/Sufiyan-404/KineticEye.git
 cd KineticEye
-```
+git log -1 --oneline
+If you already have the competition checkout, reuse it. Check git status before fetching and updating; preserve local work and do not reset or force-push.
+2. Start the stable backend
+Windows — VS Code Terminal 1 (PowerShell), from the repository root
 
-### Step 3: Create a Python Virtual Environment
-
-```powershell
+Create the environment and install dependencies only if you do not already have a compatible stable environment:
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+& .\.venv\Scripts\python.exe -m pip check
+Then start the backend (reuse your existing stable interpreter path if different):
+$python = '.\.venv\Scripts\python.exe'
+$env:KINETICEYE_AI_ENABLED = 'false'
+$env:KINETICEYE_EYE_PROVIDER = 'off'
+$env:KINETICEYE_COACH_PROVIDER = 'off'
+$env:KINETICEYE_POSE_ENGINE = 'mediapipe'
+$env:KINETICEYE_POSE_FALLBACK = 'none'
+$env:KINETICEYE_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'
+& $python -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000 --workers 1 --ws-max-size 2097152 --ws-max-queue 4
+Linux / compatible macOS — Terminal 1, from the repository root
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip check
 
-### Step 4: Install Backend Dependencies
+KINETICEYE_AI_ENABLED=false \
+KINETICEYE_EYE_PROVIDER=off \
+KINETICEYE_COACH_PROVIDER=off \
+KINETICEYE_POSE_ENGINE=mediapipe \
+KINETICEYE_POSE_FALLBACK=none \
+KINETICEYE_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173 \
+.venv/bin/python -m uvicorn --app-dir person2/src api_server:app --host 127.0.0.1 --port 8000 --workers 1 --ws-max-size 2097152 --ws-max-queue 4
+Leave Terminal 1 running. Only one backend can bind to port 8000.
+3. Start the frontend
+Open VS Code Terminal 2 at the repository root.
 
-```powershell
-python -m pip install -r requirements.txt
-```
-
-### Step 5: Start the Backend
-
-From the project root:
-
-```powershell
-$env:KINETICEYE_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
-
-cd person2\src
-
-python -m uvicorn api_server:app --host 127.0.0.1 --port 8000
-```
-
-The backend will be available at:
-
-```text
-http://127.0.0.1:8000
-```
-
-Interactive API documentation:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-### Step 6: Configure the Frontend
-
-Open a separate terminal and navigate to the frontend directory.
-
-```powershell
+Windows PowerShell
 cd frontend
-```
-
-Create the local environment configuration:
-
-```powershell
-"VITE_API_BASE_URL=http://127.0.0.1:8000" |
-    Set-Content -Encoding ascii .env.local
-```
-
-### Step 7: Install Frontend Dependencies
-
-```powershell
 pnpm install --frozen-lockfile
-```
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:8000'
+$env:VITE_OFFLINE_DEMO = 'true'
+pnpm dev --host 127.0.0.1 --port 5173 --strictPort
+Linux / macOS
+cd frontend
+pnpm install --frozen-lockfile
+VITE_API_BASE_URL=http://127.0.0.1:8000 VITE_OFFLINE_DEMO=true pnpm dev --host 127.0.0.1 --port 5173 --strictPort
+Skip the installation step on subsequent runs if the installed dependencies match the lockfile.
+4. Verify and open the application
+Service	Local URL
+Website	http://127.0.0.1:5173
+Backend health	http://127.0.0.1:8000/health
+API documentation	http://127.0.0.1:8000/docs
+Available engines	http://127.0.0.1:8000/pose-engines
+The Eye status	http://127.0.0.1:8000/eye/status
+Open the website and choose a local profile or guest session. Always use the same frontend origin if you want access to the same saved browser history. To stop the application, press Ctrl+C in both server terminals.
+Optional configurations
+- Gemini: follow [The Eye configuration guide](docs/THE_EYE.md). Use a verified free-only project if operating under the ₹0 budget. Keep the key exclusively in the backend environment and check current model access, terms and quotas. A successful status check does not prove that a real generation request will succeed.
+- YOLO: follow [the isolated environment and model setup](docs/YOLO_POSE.md). Keep .venv-yolo separate, verify weights and device prerequisites, stop the stable backend before starting the experimental one, and refresh the app. If YOLO is not advertised by /pose-engines, use MediaPipe. Review licensing before distribution or deployment.
+- Existing developer checkout: see [the exact exhibition rehearsal and launch commands](docs/EXHIBITION_ACCEPTANCE.md).
+Using KineticEye
+1. Choose Push-up or Bodyweight squat.
+2. Select Live workout for webcam analysis or Analyze video for a consented MP4.
+3. Position the camera to capture a steady side view with the relevant joints clearly visible. For live exercise, wait for readiness guidance.
+4. Select the pose engine before starting, if alternatives are advertised.
+5. Review counts, confidence, angles and form observations. Enable optional voice or reference guidance as desired.
+6. Stop and finalise the session, review the workout summary, and use My performance or The Eye for further insights.
+If showing the application without a camera or backend, use the labelled cached competition demonstration. Cached results are not new inference.
+Offline operation and device compatibility
+Offline mode requires the already installed dependencies and local assets, both local servers running, hosted coaching disabled and VITE_OFFLINE_DEMO=true before frontend startup. New workouts, history and deterministic guidance can then operate without an external internet connection. Local voice availability depends on the browser/system. Gemini, initial downloads and external references still require internet.
 
-### Step 8: Start the Frontend
+Offline support is not a standalone PWA: a saved or disconnected public webpage cannot independently run the Python analysis backend. If the local backend stops, new analysis stops; the loaded frontend can show bundled cached results.
 
-```powershell
-pnpm dev --port 5173
-```
+The web interface supports responsive layouts. Full physical Android/iOS acceptance and secure mobile-to-backend connectivity are not yet established. A phone's localhost is not the laptop's localhost. Do not expose the development server publicly to bypass this requirement.
+Privacy and security
+- On loopback, live frames and uploaded media are processed by the locally running Python backend. In a remote deployment, they would travel to that configured server.
+- Workout history retains structured measurements, not original video footage. Upload processing uses temporary working files with cleanup.
+- Local profiles, preferences and history are browser-local. They are not authenticated accounts, and people sharing a browser may access them.
+- Camera preparation is opt-in; speech synthesis does not request microphone access.
+- The Eye's hosted assistance is optional and requires provider-specific consent. The provider receives bounded exercise/form categories, preferences and curated cue choices rather than raw footage, images, audio, landmarks, free-text questions or exact workout time series. The configured KineticEye backend still receives the relevant question and workout context.
+- Minimized data can still be sensitive. Review the provider's applicable terms before enabling hosted assistance. Revoking consent cannot recall information already sent.
+- The prototype provides origin controls, upload and frame-size limits, validation, bounded workloads and safe error handling. These are not a substitute for authentication, security auditing or production access control.
+Use only recordings with the participant's permission. Keep API keys, private exports, raw exercise footage and model weights out of Git. Never present the prototype as anonymous, legally compliant or production-secure without evidence.
+API reference
+Method	Endpoint	Purpose
+GET	/health	Basic backend readiness
+GET	/pose-engines	Available configured pose profiles
+POST	/analyze-video	Multipart MP4 exercise analysis
+GET	/analysis-progress/{analysis_id}	Approximate progress for an active upload
+WS	/ws/live	Live JPEG frame analysis, readiness, reset and finish
+POST	/coaching	Built-in/optionally hosted recorded workout guidance
+GET	/eye/status	The Eye provider availability
+POST	/eye/coach	Bounded workout report or coaching chat
+GET	/docs	Interactive HTTP API documentation
+For measured analysis, select exercise=squat to use bodyweight squat rules; push-ups are the default. The optional engine query selects an advertised pose engine. See [the detailed API contract](docs/API.md).
+Selected project structure
+KineticEye/
+├── person1/src/           # Original pose estimation research
+├── person2/src/           # Analysis backend and regression tests
+│   ├── api_server.py
+│   ├── live_ws.py
+│   ├── pose_adapter.py
+│   ├── yolo_pose.py
+│   ├── angle_calculator.py
+│   ├── repetition_counter.py
+│   ├── form_analyzer.py
+│   ├── feedback_report.py
+│   └── video_analysis_demo.py
+├── frontend/              # React/TypeScript web interface
+│   ├── src/
+│   ├── public/
+│   ├── package.json
+│   └── pnpm-lock.yaml
+├── tools/                 # Benchmarks and diagnostics
+├── docs/                  # Architecture, contracts, testing and release decisions
+├── requirements.txt       # Stable Python environment
+├── requirements-yolo.txt  # Optional experimental environment
+├── Dockerfile
+└── README.md
+Testing and validation
+The latest published competition checkpoint is 27e7683, Add live voice coaching and improve Gemini and pose engine availability, verified on GitHub on 18 December 2026.
 
-Open the frontend URL displayed in the terminal.
+The previous Codex publication report recorded 622 backend and 64 frontend tests passing (686 total) for the published implementation. This historical result does not mean all physical use cases or accuracy requirements were tested, and the tests were not rerun for this README.
 
-### Step 9: Build the Frontend for Production
-
-```powershell
+Run backend regression tests from the repository root using the same stable Python environment:
+& .\.venv\Scripts\python.exe -m pip install pytest
+& .\.venv\Scripts\python.exe -m pytest -q person2/src
+On POSIX systems substitute .venv/bin/python. For frontend type checking and production compilation, run in the frontend directory:
 pnpm exec tsc --noEmit
 pnpm build
-```
+Validation includes exercise geometry, false-count rejection, continuity, transport handling, persistence, feedback, and provider fallback. Real-device acceptance requires additional independently labelled movements, different users/cameras, tracking-loss scenarios and voice checks. Automated tests do not establish an accuracy percentage.
+Deployment and release status
+The project has historical Render hosting and Docker configuration, but the latest competition implementation is not approved for public deployment. Use the localhost configuration for development and private demonstrations.
 
-The production website files will be generated inside `frontend/dist`.
+Before public release, resolve dependency-security and access-control findings, verify deployment memory headroom and sustained workload performance, review optional model licensing and validate real-device exercise accuracy. Render Free remains a possible deployment option, not a confirmed fit for this version. See [the release assessment](docs/RELEASE_CANDIDATE.md).
+Limitations
+- Only push-ups and bodyweight squats are supported by automatic analysis.
+- Estimated 2D geometry depends on camera placement, lighting, clothing, occlusion, motion blur and body visibility.
+- A single camera cannot reliably establish true 3D joint angles, bilateral symmetry, applied force or injury risk. Multi-person identity tracking is not guaranteed.
+- Rule thresholds and provisional scores require wider calibration; uncertainty can cause missed or incorrect counts.
+- Time under tension is an elapsed-cycle estimate rather than a direct muscle-load measurement.
+- Performance and voice availability differ by device. Local CPU inference does not guarantee a specific live frame rate.
+- Local storage is browser/device specific; no cloud account synchronisation is implemented.
+- GPU acceleration, physical mobile acceptance, production deployment and independent comparative accuracy remain open validation work.
+- The Eye and Ghost Trainer are educational guidance, not a replacement for a qualified trainer or healthcare professional.
+Post-exhibition roadmap
+The December 2026 exhibition completed the academic demonstration stage. The next priority is evidence and product focus, rather than adding features indiscriminately.
+1. Competitive research: test at least five alternatives, record dated evidence of their features, access requirements, pricing and observed behaviour; compare on equivalent tasks.
+2. User validation: interview intended users and observe actual sessions to identify problems worth solving and willingness to use the product again.
+3. Measurement validation: collect consented, independently labelled push-up and squat recordings; measure count error, tracking coverage, false counts and latency across users and devices.
+4. Product refinement: prioritise improvements supported by the findings, including simpler setup, feedback clarity and mobile usability where justified.
+5. Release readiness: address known security, resource, privacy and licensing gates, then evaluate a controlled public pilot.
+6. Sustainability: assess whether any validated target segment and viable distribution model justify future commercial development.
+No claim of market leadership, unique functionality or injury-prevention effectiveness is made.
+Documentation
+- [API contract](docs/API.md)
+- [Squats and workout telemetry](docs/WORKOUT_TELEMETRY.md)
+- [Live visual and voice coaching](docs/LIVE_COACHING.md)
+- [Ghost Trainer and corrective practice](docs/GHOST_TRAINER.md)
+- [The Eye configuration and privacy](docs/THE_EYE.md)
+- [Experimental YOLO setup and benchmarks](docs/YOLO_POSE.md)
+- [Tracking and measurement reliability](docs/MEASUREMENT_RELIABILITY.md)
+- [Frame-level calibration](docs/POSE_CALIBRATION.md)
+- [Physical acceptance](docs/PHYSICAL_ACCEPTANCE.md)
+- [Exhibition rehearsal](docs/EXHIBITION_ACCEPTANCE.md)
+- [Release candidate assessment](docs/RELEASE_CANDIDATE.md)
+Academic project and contributors
+Academic detail	Information
+Official title	KINETICEYE: SPORTS VIDEO ANALYTICS AND ACTION COUNTER
+Exhibition title	KineticEye — AI-Powered Fitness Coaching and Real-Time Biomechanical Analysis
+Institution	CMR Institute of Technology, Bengaluru
+University	Visvesvaraya Technological University (VTU)
+Department	Artificial Intelligence and Machine Learning
+Academic year	2026–2027
+Subject code	1BIDTL158
+Project guide	Ms. Kuruva Sree Sowmya, Assistant Professor, Department of CSE
+Exhibition	17 December 2026
+Project team
+- Sufiyan Junaid (F-48) — lead software development, architecture, integration and engineering validation.
+- Satyam Sharan (F-45) — team research, physical testing, exercise recordings and presentation support.
+- Shahil Khanal (F-46) — team research, physical testing, exercise recordings and presentation support.
 
-## Standalone Python Video Analysis
 
-The core exercise analysis pipeline can also be executed independently of the website.
-
-From `person2/src`:
-
-```powershell
-python video_analysis_demo.py "C:\Videos\pushups.mp4"
-```
-
-Replace the example video path with the actual location of your recorded exercise video.
-
-For best results, record the exercise from the side with the relevant body joints clearly visible.
-
-The program processes the video, calculates joint angles, evaluates movement phases, counts repetitions and generates frame-level CSV features.
-
-## How to Use the Website
-
-### Recorded Video Analysis
-
-1. Open the deployed KineticEye website.
-2. Navigate to the recorded video analysis section.
-3. Select a supported MP4 push-up video.
-4. Upload the video.
-5. Start the analysis.
-6. Review repetition counts, detected frames and available form feedback.
-
-### Live Workout Analysis
-
-1. Open the deployed KineticEye website.
-2. Navigate to the live workout section.
-3. Allow browser webcam permissions.
-4. Start the live workout session.
-5. Position yourself so that your body landmarks are clearly visible.
-6. Perform push-ups while monitoring the repetition count, skeleton overlay and joint angles.
-7. Use the reset or stop controls when required.
-
-## Cloud Deployment
-
-KineticEye uses a two-service deployment architecture on Render.
-
-### Backend Deployment
-
-- Service type: Render Web Service
-- Runtime: Docker
-- Python version: 3.12.10
-- Region: Singapore
-- Server: Uvicorn
-- Framework: FastAPI
-- Health endpoint: `/health`
-
-The Dockerfile installs the required Linux system libraries and Python dependencies while preserving the original Person 1 and Person 2 directory structure.
-
-### Frontend Deployment
-
-- Service type: Render Static Site
-- Framework: React
-- Build tool: Vite
-- Node.js version: 26.13.1
-- Package manager: pnpm
-- Root directory: `frontend`
-- Publish directory: `dist`
-
-Build command:
-
-```bash
-pnpm install --frozen-lockfile && pnpm build
-```
-
-### Production Environment Variables
-
-Frontend:
-
-```env
-VITE_API_BASE_URL=https://kineticeye.onrender.com
-NODE_VERSION=26.13.1
-```
-
-Backend:
-
-```env
-KINETICEYE_ALLOWED_ORIGINS=<deployed-frontend-origin>
-KINETICEYE_MAX_UPLOAD_MB=25
-KINETICEYE_COACH_PROVIDER=off
-```
-
-The allowed origin must match the deployed frontend URL exactly, without a trailing slash.
-
-## Testing & Validation
-
-### Automated Backend Testing
-
-The backend includes automated tests covering:
-
-- Joint-angle calculations.
-- Landmark visibility validation.
-- Landmark coordinate scaling.
-- Exercise form analysis.
-- Feature extraction.
-- Pose adapter integration.
-- Repetition counting.
-- Recorded video analysis.
-- Video repetition integration.
-- FastAPI endpoint functionality.
-- Error handling and validation.
-
-From the repository root with the backend environment active, run
-
-```powershell
-python -m pip install pytest
-python -m pytest -q person2/src
-```
-
-### Verified Development Results
-
-| Test or Validation | Result |
-|---|---|
-| Backend automated tests | 379 passed after Phase 2 cloud integration |
-| Backend test failures | 0 |
-| Python dependency validation | Passed |
-| Backend runtime imports | Passed |
-| MediaPipe engine initialization | Passed |
-| Local frontend production build | Passed |
-| Linux Docker image build | Historical pass, Phase 2 image build pending |
-| Render backend deployment | Historical deployment, Phase 2 staging pending |
-| Render frontend deployment | Historical deployment, Phase 2 staging pending |
-| Cloud-based live webcam validation | Pending final manual testing |
-| Cloud-based recorded video validation | Pending final manual testing |
-
-## Development & Deployment Status
-
-- [x] Pose estimation implementation
-- [x] Body landmark detection
-- [x] Joint-angle calculation
-- [x] Landmark visibility validation
-- [x] Exercise form analysis
-- [x] Push-up repetition counting
-- [x] Frame-level feature extraction
-- [x] Recorded video analysis implementation
-- [x] Live webcam analysis implementation
-- [x] Real-time skeleton overlay implementation
-- [x] FastAPI backend
-- [x] WebSocket integration
-- [x] React frontend
-- [x] Frontend and backend integration code
-- [x] Automated backend testing
-- [x] Frontend production build
-- [x] GitHub repository integration
-- [x] Docker deployment configuration
-- [x] Render backend deployment
-- [x] Render frontend deployment
-- [ ] Final production origin configuration verification
-- [ ] Final cloud-based live webcam testing
-- [ ] Final cloud-based recorded video analysis testing
-- [ ] Final exhibition readiness verification
-
-## Security & Reliability
-
-KineticEye includes basic safeguards intended to improve prototype reliability:
-
-- Explicit Cross-Origin Resource Sharing (CORS) configuration.
-- WebSocket origin validation.
-- Video upload size restrictions.
-- Supported file-extension validation.
-- Temporary video and CSV file cleanup.
-- WebSocket message-size restrictions.
-- Frame-resolution validation.
-- Basic server concurrency limits.
-- Safe API error responses.
-- HTTPS and WSS support through Render.
-
-These measures provide basic prototype protections. Full production authentication, advanced rate limiting and comprehensive security assessments remain future improvements.
-
-## Current Limitations
-
-- Automated exercise analysis primarily supports push-ups.
-- Exercise angle thresholds require further calibration across different users and recording conditions.
-- Pose detection accuracy depends on lighting, camera positioning, body visibility and exercise execution.
-- Repetition counts may vary depending on movement depth and landmark detection quality.
-- Real-time performance depends on available processing resources and internet connectivity.
-- Cloud hosting may introduce cold-start delays and resource limitations.
-- Final cloud-based exercise analysis testing is required before wider public use.
-- The current system uses AI-based pose estimation combined with rule-based exercise evaluation rather than a separately trained exercise classification model.
-- KineticEye is an educational fitness analytics prototype and is not a medical diagnostic or injury-prevention system.
-
-## Future Improvements
-
-- Automated analysis for squats, lunges, bicep curls and other exercises.
-- Machine learning-based exercise classification.
-- Personalized exercise feedback.
-- Improved repetition-quality scoring.
-- Long-term workout history and progress analytics.
-- User authentication and profile management enhancements.
-- Face-based identity verification.
-- Improved mobile responsiveness.
-- Dedicated mobile application.
-- Advanced cloud resource management.
-- Improved production security and access controls.
-- Larger-scale exercise dataset collection.
-- Further experimental validation and academic research.
-
-## Team Contributions
-
-KineticEye was developed collaboratively by a team of three students.
-
-| Team Member | Primary Responsibilities |
-|---|---|
-| Person 1 | Pose estimation, body landmark detection and computer vision |
-| Person 2 | Joint-angle mathematics, exercise form analysis, feature extraction, repetition counting, backend integration and testing |
-| Person 3 | Frontend development, website design, user interface and user experience |
-
-The team collaborated on project integration, debugging, testing, deployment, documentation and exhibition preparation.
-
-## Acknowledgements & AI-Assisted Development
-
-KineticEye was developed with assistance from **ChatGPT (OpenAI)** and **Claude (Anthropic)** for technical guidance, code drafting and refinement, debugging, test development, documentation and deployment support.
-
-The project team guided the requirements, architecture, implementation decisions, integration, testing and validation.
-
-AI-assisted development supported the team's understanding of computer vision, artificial intelligence, mathematical modelling, software engineering and cloud deployment.
-
-## Project Status
-
-KineticEye is an actively developing, cloud-deployed AIML mini-project prototype.
-
-The project demonstrates the integration of AI-powered pose estimation, mathematical movement analysis, rule-based exercise evaluation, automatic repetition counting, backend APIs and interactive web technologies into a unified sports analytics platform.
-
-**KineticEye — Movement, Measured.**
+The team used AI-assisted development tools, including ChatGPT, Codex and Claude, for technical guidance, code refinement, debugging, testing and documentation. The project uses third-party pose models; it does not claim to have trained MediaPipe or YOLO from scratch.
