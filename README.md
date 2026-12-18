@@ -294,4 +294,6 @@ Project team
 - Sufiyan Junaid (F-48) — lead software development, architecture, integration and engineering validation.
 - Satyam Sharan (F-45) — team research, physical testing, exercise recordings and presentation support.
 - Shahil Khanal (F-46) — team research, physical testing, exercise recordings and presentation support.
+
+
 The team used AI-assisted development tools, including ChatGPT, Codex and Claude, for technical guidance, code refinement, debugging, testing and documentation. The project uses third-party pose models; it does not claim to have trained MediaPipe or YOLO from scratch.
