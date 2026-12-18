@@ -54,9 +54,14 @@ only uses the left side).
 
 import argparse
 import csv
+import logging
+import math
 import os
 import sys
 from collections import namedtuple
+from dataclasses import dataclass
+from time import monotonic, perf_counter
+from typing import Callable
 
 import cv2
 
@@ -66,15 +71,15 @@ from pose_adapter import (
     create_person1_detector,
     pose_data_to_landmarks,
 )
-# Person 2's own detector helpers: only used by the MediaPipe-compatible path
-# of analyze_frame() (callers that pass mp_pose.Pose objects). Importing them
-# does not start a MediaPipe model.
-from pose_detector import mp_pose, get_landmarks
+from pose_engine import (PoseConfig, PoseEngineUnavailable, create_pose_engine, measurement_config,
+                         selected_pose_config)
 from pushup_angle_demo import analyze_landmarks
+from workout_telemetry import WorkoutAnalysis
 from repetition_counter import RepetitionCounter
 
 # Print a short progress line after every this-many frames.
 PROGRESS_EVERY = 100
+logger = logging.getLogger("kineticeye.video")
 
 # What process_video() returns.
 VideoSummary = namedtuple(
@@ -158,9 +163,13 @@ def _analyze_with_detector(frame, pose):
     to analyze_landmarks() (giving one would scale the pixels a second time).
     Returns (landmarks, (angles, analysis, notes)).
     """
-    _, pose_data = pose.detect_pose(frame, draw=False)
-    landmarks = pose_data_to_landmarks(pose_data)
+    landmarks = _detect_landmarks(frame, pose)
     return landmarks, analyze_landmarks(landmarks)
+
+
+def _detect_landmarks(frame, pose):
+    _, pose_data = pose.detect_pose(frame, draw=False)
+    return pose_data_to_landmarks(pose_data)
 
 
 def _analyze_with_mediapipe(frame, pose):
@@ -171,6 +180,8 @@ def _analyze_with_mediapipe(frame, pose):
     real size of the frame.
     Returns (landmarks, (angles, analysis, notes)).
     """
+    from pose_detector import get_landmarks
+
     # The real size of the frame. OpenCV frames are NumPy arrays whose shape
     # is (height, width, colours): the HEIGHT comes first.
     frame_height, frame_width = frame.shape[:2]
@@ -215,19 +226,30 @@ def analyze_frame(frame, frame_number, pose):
             "pose must have a detect_pose() method (Person 1's PoseDetector) "
             f"or a process() method (MediaPipe), but got {type(pose).__name__}.")
 
-    row = extract_features(
+    return _feature_row(angles, analysis, frame_number), bool(landmarks)
+
+
+def _feature_row(angles, analysis, frame_number):
+    return extract_features(
         elbow_angle=angles["elbow_angle"],
         hip_angle=angles["hip_angle"],
         shoulder_angle=angles["shoulder_angle"],
         analysis=analysis,
         frame_number=frame_number,
     )
-    return row, bool(landmarks)
 
 
 # ===========================================================================
 # 3. OPENING THE VIDEO AND WRITING THE CSV
 # ===========================================================================
+
+def display_rotation(capture):
+    """OpenCV exposes clockwise display rotation, which can differ in sign from ffprobe."""
+    if not hasattr(cv2, "CAP_PROP_ORIENTATION_META") or not hasattr(capture, "set"):
+        return 0
+    value = capture.get(cv2.CAP_PROP_ORIENTATION_META)
+    return int(value) % 360 if value in (-270, -180, -90, 90, 180, 270) else 0
+
 
 def open_video(video_path):
     """Open the video with OpenCV, or raise VideoAnalysisError."""
@@ -238,7 +260,17 @@ def open_video(video_path):
             f"OpenCV could not open {video_path} as a video. The file may be "
             "damaged, not a video, or in a format your OpenCV cannot read. "
             "Try an .mp4 file.")
-    return capture
+    # Let the decoder own rotation, including on builds where AUTO defaults to off.
+    # Never infer orientation from portrait dimensions or rotate the pixels twice.
+    try:
+        if display_rotation(capture) and not capture.get(cv2.CAP_PROP_ORIENTATION_AUTO):
+            capture.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+            if not capture.get(cv2.CAP_PROP_ORIENTATION_AUTO):
+                raise VideoAnalysisError("Video rotation unsupported. Export an upright MP4 and retry.")
+        return capture
+    except Exception:
+        capture.release()
+        raise
 
 
 def get_total_frames(capture):
@@ -282,63 +314,231 @@ def process_video(video_path, output_csv=None, progress_every=PROGRESS_EVERY):
         output_csv = default_output_path(video_path)
     check_paths(video_path, output_csv)
 
+    summary, rows, _ = _collect_frames(video_path, progress_every=progress_every)
+    write_csv(rows, output_csv)
+    return summary._replace(output_csv=output_csv)
+
+
+@dataclass(frozen=True)
+class VideoOptions:
+    max_edge: int = 0
+    target_fps: int = 0
+    timeout_seconds: int = 90
+    max_frames: int = 3600
+    cancelled: Callable[[], bool] | None = None
+    exercise: str = "pushup"
+    pose_config: PoseConfig | None = None
+
+
+class VideoCancelled(VideoAnalysisError):
+    """The upload client disconnected before analysis finished."""
+
+
+class VideoTimeLimit(VideoAnalysisError):
+    """The request exceeded its cooperative processing deadline."""
+
+
+class VideoSizeLimit(VideoAnalysisError):
+    """The decoded video exceeds the service's processing limits."""
+
+
+def analyze_recorded(video_path, options, progress):
+    """Analyze an API upload and return its summary and report without a CSV."""
+    from feedback_report import build_feedback_from_rows
+
+    started = monotonic()
+    completed, form_rows = [], []
+    summary, rows, telemetry = _collect_frames(
+        video_path, options=options, callback=progress, completed=completed, form_rows=form_rows)
+    feedback = {"summary": [], "recommendations": [], "repetitions": []}
+    if options.exercise == "pushup":
+        try:
+            feedback = build_feedback_from_rows(rows, completed=completed, form_rows=form_rows) or feedback
+        except Exception:
+            logger.exception("Optional form feedback was unavailable")
+    else:
+        summary_text = list(telemetry["form_observations"])
+        if not summary.repetitions:
+            summary_text.insert(0, "No complete squat met the side-view depth and return rules.")
+        if not telemetry["tracking"]["eligible_frames"]:
+            summary_text.append("Use a side view with the shoulder, hip, knee and ankle visible.")
+        feedback = {"summary": summary_text, "recommendations": [], "repetitions": [],
+                    "calibration_note": "Provisional squat assessment using side-view 2D landmarks."}
+    feedback["workout"] = telemetry
+    logger.info("Recorded analysis including feedback: %.3fs", monotonic() - started)
+    return summary, feedback
+
+
+def _collect_frames(video_path, *, progress_every=0, options=None, callback=None,
+                    completed=None, form_rows=None, diagnostic=None):
+    started = monotonic()
+    deadline = started + options.timeout_seconds if options else math.inf
+    cancelled = options.cancelled if options else None
+    if cancelled and cancelled():
+        raise VideoCancelled()
+    tracker = None
+    counter = RepetitionCounter()
     capture = open_video(video_path)
     detector = None
     rows = []
     frames_with_person = 0
-    counter = RepetitionCounter()
+    decoded = 0
+    continuity_key = None
+    origin_pts = last_time = None
+    first_ready = None
+    early_bottom = False
+    decode_seconds = resize_seconds = analysis_seconds = 0.
     try:
         total_frames = get_total_frames(capture)
+        if options and total_frames and total_frames > options.max_frames:
+            raise VideoSizeLimit("Video has too many frames.")
+        spacing = 1.
+        source_fps = 30.
+        if options:
+            source_fps = capture.get(cv2.CAP_PROP_FPS)
+            if not math.isfinite(source_fps) or source_fps <= 0:
+                source_fps = 30.
+            if options.target_fps and source_fps > options.target_fps:
+                spacing = source_fps / options.target_fps
 
-        # ONE detector for the whole video (this starts the MediaPipe model).
-        # static_image_mode=False: this is a VIDEO, so MediaPipe tracks the
-        # person from one frame to the next instead of searching from scratch
-        # every time. The other settings match Person 1's webcam script.
+        init_start = perf_counter()
         try:
-            detector = create_person1_detector(
-                static_image_mode=False,
-                model_complexity=1,
-                smooth_landmarks=True,
-                min_detection_confidence=0.5,
-                min_tracking_confidence=0.5,
-            )
+            if completed is not None:
+                config = options.pose_config or selected_pose_config()
+                detector = create_pose_engine(create_person1_detector, config)
+                rotation = display_rotation(capture)
+                profile = ("recorded-v1", options.max_edge, options.target_fps)
+                if rotation:
+                    profile += ("display-rotation", rotation)
+                tracker = WorkoutAnalysis(options.exercise, detector.name, detector.device,
+                                          measurement_config(detector, profile))
+                counter = tracker.counter
+            else:
+                detector = create_person1_detector(
+                    static_image_mode=False, model_complexity=1, smooth_landmarks=True,
+                    min_detection_confidence=.5, min_tracking_confidence=.5,
+                )
         except Person1DetectorError as error:
             raise VideoAnalysisError(str(error)) from error
+        init_seconds = perf_counter() - init_start
 
-        frame_number = 0            # zero-based, counts EVERY decoded frame
         while True:
+            if cancelled and cancelled():
+                raise VideoCancelled()
+            if monotonic() >= deadline:
+                raise VideoTimeLimit("Video analysis exceeded its processing time limit.")
+            mark = perf_counter()
             success, frame = capture.read()
+            decode_seconds += perf_counter() - mark
             if not success or frame is None:
-                break               # end of the video
+                break
+            frame_number = decoded
+            decoded += 1
+            if options:
+                height, width = frame.shape[:2]
+                if decoded > options.max_frames or height * width > 3840 * 2160:
+                    raise VideoSizeLimit("Video exceeds the frame count or resolution limit.")
+            if frame_number >= int(len(rows) * spacing):
+                if options and options.max_edge:
+                    mark = perf_counter()
+                    frame = _resize_frame(frame, options.max_edge)
+                    resize_seconds += perf_counter() - mark
+                mark = perf_counter()
+                if tracker is None:
+                    row, person_found = analyze_frame(frame, frame_number, detector)
+                    counter.update(row["rule_movement_phase"])
+                else:
+                    size = frame.shape[:2]
+                    raw_pts = capture.get(cv2.CAP_PROP_POS_MSEC)
+                    pts = raw_pts / 1000 if isinstance(raw_pts, (int, float)) else math.nan
+                    if origin_pts is None and math.isfinite(pts) and pts >= 0:
+                        origin_pts = pts - frame_number / source_fps
+                    timestamp = pts - origin_pts if origin_pts is not None else math.nan
+                    nominal = frame_number / source_fps
+                    trusted_time = math.isfinite(timestamp) and timestamp >= 0 and (last_time is None or timestamp > last_time)
+                    if not trusted_time:
+                        timestamp = nominal if last_time is None else max(nominal, last_time + 1 / source_fps)
+                    last_time = timestamp
+                    pose = detector.process(frame, frame_id=frame_number, timestamp=timestamp)
+                    if (pose.engine, pose.device) != (tracker.pose_engine, tracker.pose_device):
+                        raise PoseEngineUnavailable("Pose engine changed. Start a new analysis.")
+                    if continuity_key is not None and continuity_key != pose.continuity_key:
+                        tracker.interrupt()
+                    continuity_key = pose.continuity_key
+                    landmarks = pose.exercise_landmarks()
+                    angles, form, posture, readiness, segment = tracker.update(
+                        landmarks, timestamp, len(rows), (size[1], size[0]), trusted_time=trusted_time,
+                        presentation_landmarks=pose.exercise_landmarks(presentation=True))
+                    if first_ready is None:
+                        if readiness == "ready":
+                            first_ready = timestamp
+                        elif posture in ("valid", "valid_with_observations") and form["movement_phase"] == "BOTTOM":
+                            early_bottom = True
+                    # Private, local evaluation only. No HTTP option or persisted application trace.
+                    if diagnostic is not None:
+                        diagnostic(pose, trusted_time, tracker, angles, form, posture, readiness, segment)
+                    row = (_feature_row(angles, form, frame_number) if options.exercise == "pushup"
+                           else {"frame_number": frame_number})
+                    person_found = bool(landmarks)
+                    if posture in ("valid", "valid_with_observations"):
+                        form_rows.append(row)
+                    if segment is not None:
+                        completed.append(segment)
+                analysis_seconds += perf_counter() - mark
+                rows.append(row)
+                frames_with_person += person_found
 
-            row, person_found = analyze_frame(frame, frame_number, detector)
-            rows.append(row)
-            frames_with_person += person_found
-            # Exactly one update per decoded frame. A frame with no usable
-            # phase is UNKNOWN, which leaves the counter unchanged.
-            counter.update(row["rule_movement_phase"])
-            frame_number += 1
-
-            if progress_every and frame_number % progress_every == 0:
+            if callback and (decoded == 1 or decoded % 10 == 0):
+                callback(decoded, total_frames)
+            if progress_every and decoded % progress_every == 0:
                 of_total = f" of about {total_frames}" if total_frames else ""
-                print(f"  Processed {frame_number}{of_total} frames...",
-                      flush=True)
+                print(f"  Processed {decoded}{of_total} frames...", flush=True)
     finally:
-        # Release BOTH resources, even if closing the detector fails.
         try:
             if detector is not None:
                 detector.close()
         finally:
             capture.release()
 
+    # EOF reads and cleanup can outlast the last pre-read check.
+    if cancelled and cancelled():
+        raise VideoCancelled()
+    if monotonic() >= deadline:
+        raise VideoTimeLimit("Video analysis exceeded its processing time limit.")
     if not rows:
         raise VideoAnalysisError(
             f"No frames could be read from {video_path}. "
             "The video may be empty or damaged.")
+    if options:
+        logger.info(
+            "Video frames decoded=%d analyzed=%d initialization=%.3fs decode=%.3fs "
+            "resize=%.3fs inference_and_features=%.3fs total=%.3fs",
+            decoded, len(rows), init_seconds, decode_seconds, resize_seconds,
+            analysis_seconds, monotonic() - started)
+    telemetry = tracker.snapshot() if tracker else None
+    if telemetry is not None:
+        # Keep completed segments in row coordinates for feedback, publish source indexes.
+        for rep in telemetry["repetitions"]:
+            for endpoint in ("start_frame", "end_frame"):
+                rep[endpoint] = rows[rep[endpoint]]["frame_number"]
+        if rotation:
+            telemetry["display_rotation_degrees"] = rotation
+        if first_ready is None:
+            telemetry["start_notice"] = "No stable starting position was recognized."
+        elif early_bottom:
+            telemetry["start_notice"] = (
+                f"A low position appeared before the first stable start at {first_ready:.2f} s. "
+                "Counting began at that start.")
+    return VideoSummary(len(rows), frames_with_person, None, counter.count), rows, telemetry
 
-    write_csv(rows, output_csv)
-    return VideoSummary(len(rows), frames_with_person, output_csv,
-                        counter.count)
+
+def _resize_frame(frame, max_edge):
+    height, width = frame.shape[:2]
+    scale = max_edge / max(height, width)
+    if scale >= 1:
+        return frame
+    return cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))),
+                      interpolation=cv2.INTER_AREA)
 
 
 # ===========================================================================

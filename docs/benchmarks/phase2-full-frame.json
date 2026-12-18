@@ -1,0 +1,88 @@
+{
+  "clip_sha256": "fd304a51d2c8a41481950db7b8179ee4d4e0cd902172117d43182447eea46b3a",
+  "clip_bytes": 862415,
+  "cold_import_seconds": 0.2869,
+  "warm_median_seconds": 2.3581,
+  "runs": [
+    {
+      "request_seconds": 2.2647,
+      "process_peak_rss_mib": 390.6,
+      "frames_analyzed": 180,
+      "frames_with_pose": 180,
+      "repetitions": 0,
+      "stages_ms": {
+        "temp_copy": 0.46,
+        "create_person1_detector": 37.79,
+        "decode": 108.16,
+        "convert_color": 28.47,
+        "pose_process": 2023.44,
+        "pose_data_to_landmarks": 3.95,
+        "analyze_landmarks": 31.37,
+        "extract_features": 1.97,
+        "analyze_frame": 2100.98,
+        "build_feedback_from_rows": 0.17,
+        "api_response_model": 0.05
+      }
+    },
+    {
+      "request_seconds": 2.323,
+      "process_peak_rss_mib": 453.5,
+      "frames_analyzed": 180,
+      "frames_with_pose": 180,
+      "repetitions": 0,
+      "stages_ms": {
+        "temp_copy": 0.43,
+        "create_person1_detector": 4.03,
+        "decode": 97.33,
+        "convert_color": 26.97,
+        "pose_process": 2132.33,
+        "pose_data_to_landmarks": 4.33,
+        "analyze_landmarks": 31.57,
+        "extract_features": 2.03,
+        "analyze_frame": 2209.75,
+        "build_feedback_from_rows": 0.18,
+        "api_response_model": 0.04
+      }
+    },
+    {
+      "request_seconds": 2.3581,
+      "process_peak_rss_mib": 468.8,
+      "frames_analyzed": 180,
+      "frames_with_pose": 180,
+      "repetitions": 0,
+      "stages_ms": {
+        "temp_copy": 0.51,
+        "create_person1_detector": 4.2,
+        "decode": 96.38,
+        "convert_color": 25.94,
+        "pose_process": 2165.18,
+        "pose_data_to_landmarks": 4.99,
+        "analyze_landmarks": 32.76,
+        "extract_features": 2.02,
+        "analyze_frame": 2246.59,
+        "build_feedback_from_rows": 0.21,
+        "api_response_model": 0.04
+      }
+    },
+    {
+      "request_seconds": 2.7919,
+      "process_peak_rss_mib": 532.6,
+      "frames_analyzed": 180,
+      "frames_with_pose": 180,
+      "repetitions": 0,
+      "stages_ms": {
+        "temp_copy": 1.19,
+        "create_person1_detector": 4.76,
+        "decode": 109.0,
+        "convert_color": 30.2,
+        "pose_process": 2574.15,
+        "pose_data_to_landmarks": 4.9,
+        "analyze_landmarks": 37.44,
+        "extract_features": 2.33,
+        "analyze_frame": 2662.92,
+        "build_feedback_from_rows": 0.21,
+        "api_response_model": 0.04
+      }
+    }
+  ]
+}

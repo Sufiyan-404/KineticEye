@@ -1,0 +1,22 @@
+.demo-panel .demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-block: .85rem;
+}
+.demo-panel .demo-card {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 1rem;
+  margin-block: 1rem;
+}
+.demo-panel label { display: grid; gap: .35rem; margin-block: .7rem; }
+.demo-panel input, .demo-panel select { max-width: min(100%, 320px); }
+.demo-panel select { background: #10231c; color: #e6f6ef; color-scheme: dark; }
+.demo-panel button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.demo-panel video { width: min(100%, 560px); max-height: 360px; background: #080f0c; }
+.demo-panel figcaption, .demo-panel .eye-source { color: var(--soft); }
+.demo-panel .demo-result p, .demo-panel .eye-answer { margin-block: .65rem; overflow-wrap: anywhere; }
+.demo-panel .eye-answer ul { padding-inline-start: 1.1rem; }
+.demo-panel .eye-answer a { color: var(--accent); }

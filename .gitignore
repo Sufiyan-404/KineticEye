@@ -3,7 +3,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv-*/
 venv/
+/weights/
+*.pt
 
 # Node.js and Vite
 node_modules/

@@ -11,6 +11,7 @@ Output:
 This module deliberately contains no form analysis, rep counting, or UI logic.
 """
 
+from time import perf_counter
 from typing import Dict, Optional, Tuple, Any
 
 import cv2
@@ -36,6 +37,16 @@ POSE_LANDMARKS = {
 }
 
 
+MEDIAPIPE_LANDMARK_NAMES = (
+    "nose", "left_eye_inner", "left_eye", "left_eye_outer", "right_eye_inner",
+    "right_eye", "right_eye_outer", "left_ear", "right_ear", "left_mouth", "right_mouth",
+    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist",
+    "right_wrist", "left_pinky", "right_pinky", "left_index", "right_index", "left_thumb",
+    "right_thumb", "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle",
+    "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index",
+)
+
+
 class PoseDetector:
     """Detect body landmarks and optionally draw the skeleton on frames."""
 
@@ -48,6 +59,7 @@ class PoseDetector:
         min_detection_confidence: float = 0.5,
         min_tracking_confidence: float = 0.5,
         visibility_threshold: float = 0.0,
+        include_all_landmarks: bool = False,
     ) -> None:
         """
         Create the detector.
@@ -57,8 +69,10 @@ class PoseDetector:
         as unavailable while retaining their reported visibility values.
         """
         self.visibility_threshold = visibility_threshold
+        self.include_all_landmarks = include_all_landmarks
         self._mp_pose = mp.solutions.pose
         self._mp_drawing = mp.solutions.drawing_utils
+        self.landmark_names = MEDIAPIPE_LANDMARK_NAMES if include_all_landmarks else tuple(POSE_LANDMARKS)
 
         self._pose = self._mp_pose.Pose(
             static_image_mode=static_image_mode,
@@ -88,25 +102,29 @@ class PoseDetector:
         if width == 0 or height == 0:
             raise ValueError("frame has zero width or height")
 
+        started = perf_counter()
         # MediaPipe expects RGB, while OpenCV frames are BGR.
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         rgb_frame.flags.writeable = False
+        prepared = perf_counter()
         results = self._pose.process(rgb_frame)
+        inferred = perf_counter()
 
         landmarks: Dict[str, LandmarkPoint] = {
-            name: None for name in POSE_LANDMARKS
+            name: None for name in self.landmark_names
         }
         visibility: Dict[str, Optional[float]] = {
-            name: None for name in POSE_LANDMARKS
+            name: None for name in self.landmark_names
         }
 
         pose_detected = results.pose_landmarks is not None
 
         if pose_detected:
             detected = results.pose_landmarks.landmark
-            for public_name, enum_name in POSE_LANDMARKS.items():
-                landmark_index = getattr(self._mp_pose.PoseLandmark, enum_name).value
-
+            indexes = (enumerate(MEDIAPIPE_LANDMARK_NAMES) if self.include_all_landmarks else
+                       ((getattr(self._mp_pose.PoseLandmark, enum_name).value, public_name)
+                        for public_name, enum_name in POSE_LANDMARKS.items()))
+            for landmark_index, public_name in indexes:
                 # Guard against incomplete landmark arrays.
                 if landmark_index >= len(detected):
                     continue
@@ -140,6 +158,12 @@ class PoseDetector:
             "landmarks": landmarks,
             "visibility": visibility,
         }
+        if self.include_all_landmarks:
+            pose_data["timings_ms"] = {
+                "preprocess": (prepared - started) * 1000,
+                "inference": (inferred - prepared) * 1000,
+                "postprocess": (perf_counter() - inferred) * 1000,
+            }
         return frame, pose_data
 
     def close(self) -> None:
